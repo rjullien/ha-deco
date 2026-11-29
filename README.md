@@ -132,11 +132,20 @@ startup-only mode can mitigate this firmware behavior.
 
 ## 📝 Changelog
 
-> **Fork status:** Aligned with upstream [amosyuen/ha-tplink-deco](https://github.com/amosyuen/ha-tplink-deco) **v3.15.2** (commit `575ef76`, 2026-11-13). Fork-specific safeguards for session recovery, request serialization, presence, polling, diagnostics, and security are preserved on top.
+> **Fork status:** Aligned with upstream [dkwolf1/ha-deco](https://github.com/dkwolf1/ha-deco) **v4.1.3** (commit `7c335be`, 2026-11-24). Fork-specific safeguards for session recovery, request serialization, presence, polling, diagnostics, and security are preserved on top.
 >
 > **Versioning:** `X.Y.Z.N` — `X.Y.Z` = upstream base, `N` = fork revision (e.g. `3.10.5.0` = upstream 3.10.5, fork rev 0).
 >
 > **HACS depuis v3.14.x :** `3.10.2.x` est numériquement inférieur à `3.14.1` — HACS ne proposera pas la mise à jour automatiquement. Utiliser **Redownload** / **Reinstall** sur le dépôt `rjullien/ha-tplink-deco`.
+
+### v4.1.3.0
+
+- Sync with dkwolf1/ha-deco v4.1.3, including Deco uplink resolution: Deco trackers' `deco_device` and `deco_mac` now identify the actual uplink instead of the master.
+- Added the `enable_new_client_trackers` option and experimental client block/rename controls; all new client options are off by default.
+- Added upstream backhaul/throughput sensor changes, services, text platform, translations, and brand icons.
+- Merge notes: kept fork session/auth/retry behavior and `_request_lock` serialization; preserved presence retention, extended polling, health sensor keys, and D12 syslog header context. Client control writes are never retried.
+
+---
 
 ### v3.15.2.2
 
@@ -366,6 +375,36 @@ Fork fixes to the upstream v3.15.2 code:
 - Added polling control services and switch
 - Improved API stability
 
+### Client blocking and unblocking
+
+Starting with v4.0.0, Home Assistant administrators can manage the Deco block
+list for individual clients on supported firmware. Open **Settings > Devices &
+services > TP-Link Deco**, then the options for the intended Deco entry. Enable
+**Show experimental client blocking controls** and save. Open the **main Deco**
+device (not the client device) and look for **Client access** under **Controls**.
+In v4.1.0 and later, choose a client in step 1, then press **Block** or **Unblock**.
+Use **Refresh block list** after changes in the Deco app.
+
+The controls are off by default and were tested on a Deco X50. Updating an
+existing installation of this repository to v4.0.0 requires no migration. Block list
+membership describes the Deco rule, not whether a local service on that client
+is reachable. Start with a device you can safely disconnect. See the
+[client access guide](https://github.com/dkwolf1/ha-deco/wiki/Entities-and-Actions#client-access-experimental)
+for supported behavior and the administrator-only action.
+
+### Client renaming
+
+Starting with v4.1.0, administrators can rename connected clients on supported
+Deco firmware. Enable **Show experimental client renaming controls** for the
+intended Deco entry. On the main Deco device, use the **Client rename** controls
+in order: select a client, enter and confirm a new name, then press **Apply**.
+The name field holds a draft; it does not send a change on its own.
+
+Renaming is off by default on the device page and independent of blocking.
+The Deco name changes, not the Home Assistant entity ID. The integration
+verifies the new name and existing client type before reporting success. See
+the [client renaming guide](https://github.com/dkwolf1/ha-deco/wiki/Entities-and-Actions#client-renaming-experimental).
+
 ### Syslog forwarding
 
 Forwarding sends new Deco system log lines to a syslog server as RFC 5424
@@ -392,9 +431,11 @@ Which lines are sent:
   empty log or can't find the last lines seen sends nothing.
 - If two non-empty downloads in succession cannot find the saved position,
   for example after the Deco reboots, the downloaded log is treated as new,
-  subject to the same per-poll limit.
-- A run sends at most the newest 1000 new lines. Older excess lines are
-  skipped, not queued for the next poll. Forwarding is not a lossless archive.
+  subject to the same time budget and checkpointed batch handling.
+- Since v3.15.3, new lines are sent oldest first in batches of up to 1000,
+  without discarding the beginning of a burst. Each completed batch saves
+  progress. A failed, interrupted or paused run can resume from that position
+  on a later poll, provided the remaining lines are still in the Deco log.
 - A line without a Deco timestamp, such as the rest of a command's output, is
   sent with the timestamp and priority of the last timestamped line before it.
 
@@ -403,12 +444,16 @@ protocol data. It is not automatically redacted. Syslog sends it unencrypted,
 so use a server on a trusted local network and review logs before sharing.
 TCP retries after a partial send can duplicate lines.
 
-The warning `Forwarding only the newest 1000 of ... Deco system log lines`
-means the cap was reached, not that the integration crashed. Choose a more
-selective log level if you do not need all messages. Avoid shortening the
-interval on a slow mesh merely to reduce the number of lines per poll.
+Versions v3.15.0 through v3.15.2 discarded older excess lines at the 1000-line
+poll cap. Update to v3.15.3 or newer to preserve the start of fetched bursts.
+Sending/checkpointing has a 30-second budget per run, with the existing
+per-batch network timeouts and UDP pacing retained. Unsent lines are retried
+from the saved position; there is no separate durable queue of their content.
+Router log rotation, failed delivery and partial-send retries can still cause
+loss or duplication. This is not a guaranteed lossless archive. Avoid
+shortening the polling interval on a slow mesh merely to reduce burst size.
 
-See [Syslog in the wiki](https://github.com/amosyuen/ha-tplink-deco/wiki/Syslog)
+See [Syslog in the wiki](https://github.com/dkwolf1/ha-deco/wiki/Syslog)
 for receiver configuration, UDP/TCP tests and cleanup instructions.
 
 Forwarding isn't available on firmware that uses the legacy encrypted web
@@ -424,6 +469,8 @@ warning and stops forwarding until it's reloaded.
 - `tplink_deco.resume_polling`
 - `tplink_deco.reboot_deco`
 - `tplink_deco.download_system_log`
+- `tplink_deco.set_client_blocked` (experimental; administrator only)
+- `tplink_deco.rename_client` (experimental; administrator only)
 
 ---
 
@@ -489,6 +536,8 @@ endpoints. Some features are unavailable on particular models or firmware.
 ### Device Trackers
 
 Device trackers are added for both decos and clients. The device tracker state marks whether the device is connected to the deco. If a device is not present, the previous values for attributes are saved except for `down_kilobytes_per_s` and `up_kilobytes_per_s`.
+
+Turn on **Enable trackers for new clients** in the integration options to enable newly registered client trackers by default. The option is off by default and does not change existing entities or override Home Assistant's **Disable new entities** setting.
 
 By default, Home Assistant may link a client tracker to a device from another integration when both report the same MAC address. Disable **Link client trackers to devices by MAC address** in the integration options to prevent this. The tracker keeps its entity ID and exposes the MAC as a state attribute, but no longer participates in MAC-based device matching or DHCP discovery. Existing client devices can then be removed manually; Deco devices remain protected.
 
@@ -598,6 +647,7 @@ Add custom repository: **`rjullien/ha-tplink-deco`** (category: Integration).
 [![Open your Home Assistant instance and open a repository inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=rjullien&repository=ha-tplink-deco&category=integration)
 
 > Do **not** use `amosyuen/ha-tplink-deco` if you want this fork (session lock, HA 2026.7 fix, extended polling).
+> [![Open your Home Assistant instance and open a repository inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=rjullien&repository=ha-tplink-deco&category=integration)
 
 ### Manual
 
@@ -788,9 +838,10 @@ or network isolation can prevent delivery. The first successful download after
 enabling forwarding only records a starting point; allow a later poll to send
 new lines. The default interval is five minutes.
 
-A successful UDP send does not confirm receipt. Repeated cap warnings mean
-older excess log lines are being skipped. See the
-[syslog guide](https://github.com/amosyuen/ha-tplink-deco/wiki/Syslog) for details.
+A successful UDP send does not confirm receipt. On v3.15.0 through v3.15.2,
+cap warnings mean older excess lines were skipped; update to v3.15.3 or newer
+for chronological, checkpointed batches. See the
+[syslog guide](https://github.com/dkwolf1/ha-deco/wiki/Syslog) for details.
 
 ### Deprecated connection-class warning
 
@@ -813,9 +864,11 @@ You may see extra devices show up under the Tp-Link deco integration as per http
 
 ## Contributions are welcome!
 
-If you want to contribute to this please read the [Contribution guidelines](https://github.com/amosyuen/ha-tplink-deco/blob/main/CONTRIBUTING.md)
+If you want to contribute to this please read the [Contribution guidelines](https://github.com/dkwolf1/ha-deco/blob/main/CONTRIBUTING.md)
 
 ## Credits
+
+Thanks to [Amos Yuen](https://github.com/amosyuen) for creating the [original integration](https://github.com/amosyuen/ha-tplink-deco).
 
 Thank you to all contributors. The v3.15.0 system-log and compatibility work
 includes contributions from [@alunduil](https://github.com/alunduil),
@@ -824,7 +877,6 @@ includes contributions from [@alunduil](https://github.com/alunduil),
 and [@dkwolf1](https://github.com/dkwolf1). See the release notes and commit
 history for individual contributions.
 
-[![BuyMeCoffee][buymecoffeebadge]][buymecoffee]
 [![Community Forum][forum-shield]][forum]
 
 This project was generated from [@oncleben31](https://github.com/oncleben31)'s [Home Assistant Custom Component Cookiecutter](https://github.com/oncleben31/cookiecutter-homeassistant-custom-component) template.
@@ -836,19 +888,21 @@ Code template was mainly taken from [@Ludeeus](https://github.com/ludeeus)'s [in
 [integration_blueprint]: https://github.com/custom-components/integration_blueprint
 [black]: https://github.com/psf/black
 [black-shield]: https://img.shields.io/badge/code%20style-black-000000.svg?style=for-the-badge
-[buymecoffee]: https://paypal.me/amosyuen
-[buymecoffeebadge]: https://img.shields.io/badge/buy%20me%20a%20coffee-donate-yellow.svg?style=for-the-badge
-[commits-shield]: https://img.shields.io/github/commit-activity/y/amosyuen/ha-tplink-deco.svg?style=for-the-badge
-[commits]: https://github.com/amosyuen/ha-tplink-deco/commits/main
+[commits-shield]: https://img.shields.io/github/commit-activity/y/dkwolf1/ha-deco.svg?style=for-the-badge
+[commits]: https://github.com/dkwolf1/ha-deco/commits/main
 [hacs]: https://hacs.xyz
 [hacsbadge]: https://img.shields.io/badge/HACS-Default-orange.svg?style=for-the-badge
 [exampleimg]: example.png
 [forum-shield]: https://img.shields.io/badge/community-forum-brightgreen.svg?style=for-the-badge
 [forum]: https://community.home-assistant.io/
-[license-shield]: https://img.shields.io/github/license/amosyuen/ha-tplink-deco.svg?style=for-the-badge
-[maintenance-shield]: https://img.shields.io/badge/maintainer-%40amosyuen-blue.svg?style=for-the-badge
+[license-shield]: https://img.shields.io/github/license/dkwolf1/ha-deco.svg?style=for-the-badge
+[maintenance-shield]: https://img.shields.io/badge/maintainer-%40dkwolf1-blue.svg?style=for-the-badge
 [pre-commit]: https://github.com/pre-commit/pre-commit
 [pre-commit-shield]: https://img.shields.io/badge/pre--commit-enabled-brightgreen?style=for-the-badge
-[releases-shield]: https://img.shields.io/github/release/amosyuen/ha-tplink-deco.svg?style=for-the-badge
-[releases]: https://github.com/amosyuen/ha-tplink-deco/releases
-[user_profile]: https://github.com/amosyuen
+[releases-shield]: https://img.shields.io/github/release/dkwolf1/ha-deco.svg?style=for-the-badge
+[releases]: https://github.com/dkwolf1/ha-deco/releases
+[user_profile]: https://github.com/dkwolf1
+
+## Support
+
+If you find ha-deco useful, you can [support its maintenance on Ko-fi](https://ko-fi.com/dkw1988).

@@ -2,7 +2,7 @@
 Custom integration to integrate TP-Link Deco with Home Assistant.
 
 For more details about this integration, please refer to
-https://github.com/amosyuen/ha-tplink-deco
+https://github.com/dkwolf1/ha-deco
 """
 
 import asyncio
@@ -37,7 +37,11 @@ import voluptuous as vol
 
 from .api import TplinkDecoApi
 from .api import normalize_name
+from .client_controls import async_setup_client_block_controls
+from .client_controls import async_setup_client_rename_controls
 from .const import ATTR_DEVICE_TYPE
+from .const import CLIENT_BLOCK_CONTROLS_KEY
+from .const import CLIENT_RENAME_CONTROLS_KEY
 from .const import CONF_CLIENT_POSTFIX
 from .const import CONF_CLIENT_PREFIX
 from .const import CONF_DECO_POSTFIX
@@ -292,6 +296,14 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: ConfigEntry):
     clients_coordinator = data[COORDINATOR_CLIENTS_KEY]
     mobile_coordinator = data[COORDINATOR_MOBILE_KEY]
     wireless_coordinator = data[COORDINATOR_WIRELESS_KEY]
+
+    controls = await async_setup_client_block_controls(hass, config_entry, data)
+    if controls is not None:
+        data[CLIENT_BLOCK_CONTROLS_KEY] = controls
+    if (
+        rename_controls := async_setup_client_rename_controls(hass, config_entry, data)
+    ) is not None:
+        data[CLIENT_RENAME_CONTROLS_KEY] = rename_controls
 
     # Must be awaited (not wrapped in a task): otherwise unload can race
     # platform setup, and modern Home Assistant requires setup to be complete

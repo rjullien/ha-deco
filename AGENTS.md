@@ -1,6 +1,6 @@
 # Agent instructions
 
-This repository is a **fork** of [amosyuen/ha-tplink-deco](https://github.com/amosyuen/ha-tplink-deco) with fork-specific improvements (session lock, extended polling, security audit).
+This repository follows [dkwolf1/ha-deco](https://github.com/dkwolf1/ha-deco), which inherits the git history of [amosyuen/ha-tplink-deco](https://github.com/amosyuen/ha-tplink-deco), with fork-specific improvements (session lock, extended polling, security audit).
 
 ## Skills (repo root)
 
@@ -24,11 +24,11 @@ bash skills/ha-tplink-deco-release/scripts/validate-release.sh <VERSION>
 
 ## Upstream sync — record git ancestry (day 1)
 
-The owner's HA (`ForkUpstreamMonitor`) uses GitHub compare `upstream-tag...main`, which counts commits by **ancestry, not content**. If the upstream tag is not an ancestor of `main`, it keeps alerting "N commit(s) behind" even when all the code is ported.
+The owner's HA (`ForkUpstreamMonitor`) uses GitHub compare `upstream-tag...main`, which counts commits by **ancestry, not content**. If the upstream tag is not an ancestor of `main`, it keeps alerting "N commit(s) behind" even when all the code is ported. Syncs now target `dkwolf1/ha-deco`; the existing `upstream` remote may still point to the historical amosyuen repository.
 
-1. On the sync branch, `git merge vX.Y.Z` (upstream tag). If you ported by cherry-pick or by hand instead, finish with `git merge -s ours vX.Y.Z` (no file change, records ancestry).
-2. Merge the PR with **Create a merge commit** (`gh pr merge --merge`) or a fast-forward push — **never squash or rebase-merge** a sync PR: it drops the upstream parent (#20 squash → still 15 behind, fixed by #21).
-3. Done only when `git fetch upstream --tags && git rev-list --left-right --count vX.Y.Z...origin/main` prints `0 <ahead>`.
+1. Add remote `ha-deco` for `https://github.com/dkwolf1/ha-deco.git` if absent. Fetch only the tag being synced, e.g. `git fetch ha-deco refs/tags/v4.1.3:refs/tags/v4.1.3`; do not fetch all tags because names can collide with historical amosyuen tags. On the sync branch, run `git merge vX.Y.Z`. If you ported by cherry-pick or by hand instead, finish with `git merge -s ours vX.Y.Z` (no file change, records ancestry).
+2. Merge the PR with **Create a merge commit** (`gh pr merge --merge`) or a fast-forward push — **never squash or rebase-merge** a sync PR: it drops the `ha-deco` tag parent.
+3. Done only when `git rev-list --left-right --count vX.Y.Z...origin/main` prints `0 <ahead>`.
 
 ## Versioning
 

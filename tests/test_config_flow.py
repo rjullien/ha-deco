@@ -27,6 +27,7 @@ from custom_components.tplink_deco.const import CONF_CLIENT_PREFIX
 from custom_components.tplink_deco.const import CONF_DECO_POSTFIX
 from custom_components.tplink_deco.const import CONF_DECO_PREFIX
 from custom_components.tplink_deco.const import CONF_DEVICE_LIST_INTERVAL
+from custom_components.tplink_deco.const import CONF_ENABLE_NEW_CLIENT_TRACKERS
 from custom_components.tplink_deco.const import CONF_SYSLOG_ENABLED
 from custom_components.tplink_deco.const import CONF_SYSLOG_HOST
 from custom_components.tplink_deco.const import DEFAULT_SCAN_INTERVAL
@@ -183,6 +184,35 @@ async def test_initial_flow_form_is_serializable(kind):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("kind", ["user", "options"])
+async def test_enable_new_client_trackers_defaults_off_and_can_be_saved(kind):
+    flow, _entry = _flow(kind)
+    schema = (await _step(flow, kind))["data_schema"]
+    assert schema(_data())[CONF_ENABLE_NEW_CLIENT_TRACKERS] is False
+    submitted = schema(_data() | {CONF_ENABLE_NEW_CLIENT_TRACKERS: True})
+
+    with patch.object(
+        config_flow, "_async_test_credentials", AsyncMock(return_value={})
+    ):
+        result = await _step(flow, kind, submitted)
+
+    assert result["type"] == "create_entry"
+    save = (
+        flow.async_create_entry
+        if kind == "user"
+        else flow.hass.config_entries.async_update_entry
+    )
+    saved = save.call_args.kwargs["data"]
+    assert saved[CONF_ENABLE_NEW_CLIENT_TRACKERS] is True
+    assert (
+        vol.Schema(config_flow._get_schema(saved))(_data())[
+            CONF_ENABLE_NEW_CLIENT_TRACKERS
+        ]
+        is True
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["user", "options"])
 @pytest.mark.parametrize("interval", range(1, 10))
 async def test_short_interval_returns_field_error_without_router_access(kind, interval):
     flow, entry = _flow(kind)
@@ -279,6 +309,38 @@ async def test_interval_validation_does_not_hide_syslog_validation(kind):
         CONF_SYSLOG_HOST: "syslog_host_required",
     }
     check.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_reauth_keeps_name_and_syslog_settings():
+    flow, entry = _flow("user")
+    entry.data.update(
+        {
+            CONF_CLIENT_PREFIX: "Wi-Fi",
+            CONF_CLIENT_POSTFIX: "Client",
+            CONF_DECO_PREFIX: "Mesh",
+            CONF_DECO_POSTFIX: "Deco",
+            CONF_SYSLOG_ENABLED: True,
+            CONF_SYSLOG_HOST: "192.0.2.10",
+        }
+    )
+    expected = entry.data | {CONF_PASSWORD: "new-password"}
+    flow.reauth_entry = entry
+    flow.hass.config_entries.async_reload = AsyncMock()
+    flow.async_abort = MagicMock(return_value={"type": "abort"})
+
+    with patch.object(
+        config_flow, "_async_test_credentials", AsyncMock(return_value={})
+    ) as check:
+        result = await flow.async_step_reauth_confirm(
+            {CONF_USERNAME: "admin", CONF_PASSWORD: "new-password"}
+        )
+
+    assert result == {"type": "abort"}
+    check.assert_awaited_once_with(flow.hass, expected)
+    flow.hass.config_entries.async_update_entry.assert_called_once_with(
+        entry, data=expected
+    )
 
 
 def test_schema_rejects_negative_interval():

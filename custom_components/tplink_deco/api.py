@@ -539,6 +539,173 @@ class TplinkDecoApi:
             _LOGGER.error("%s parse response error=%s", context, err)
             raise err
 
+    async def async_set_client_blocked(
+        self, mac: str, blocked: bool, name: str = "ha-deco test client"
+    ) -> bool:
+        """Set and verify one block list entry; return whether it changed."""
+        async with self._request_lock:
+            await self.async_login_if_needed()
+            if self._outer_id is not None:
+                raise UnsupportedFirmwareException(
+                    "Client blocking is not supported by this test on legacy firmware"
+                )
+
+            key = mac.replace("-", ":").upper()
+            if (key in await self._async_get_blocked_clients()) == blocked:
+                return False
+
+            wire_mac = key.replace(":", "-")
+            clients = (
+                [
+                    {
+                        "mac": wire_mac,
+                        "name": base64.b64encode(name.encode()).decode(),
+                        "client_type": "other",
+                    }
+                ]
+                if blocked
+                else [wire_mac]
+            )
+            # A timed-out write may already have reached the Deco. Do not retry it.
+            await self._async_client_blocklist_request(
+                {
+                    "operation": "block" if blocked else "unblock",
+                    "params": {"client_list": clients},
+                }
+            )
+            if (key in await self._async_get_blocked_clients()) != blocked:
+                raise UnexpectedApiException(
+                    "Deco did not confirm the block list change"
+                )
+            return True
+
+    async def async_get_blocked_clients(self) -> dict[str, str | None]:
+        """Read the local block list without modifying it."""
+        async with self._request_lock:
+            await self.async_login_if_needed()
+            if self._outer_id is not None:
+                raise UnsupportedFirmwareException(
+                    "Client blocking is not supported by this test on legacy firmware"
+                )
+            return await self._async_get_blocked_clients()
+
+    async def _async_get_blocked_clients(self) -> dict[str, str | None]:
+        response = await self._async_client_blocklist_request({"operation": "list"})
+        result = response.get("result")
+        clients = result.get("client_list") if isinstance(result, dict) else None
+        if clients == {}:
+            return {}  # Some firmware returns an empty object instead of a list.
+        if not isinstance(clients, list) or any(
+            not isinstance(client, dict)
+            or not isinstance(client.get("mac"), str)
+            or not re.fullmatch(
+                r"[0-9A-Fa-f]{12}", client["mac"].replace("-", "").replace(":", "")
+            )
+            for client in clients
+        ):
+            raise UnexpectedApiException("Deco returned an invalid blocked client list")
+        blocked_clients = {}
+        for client in clients:
+            mac = client["mac"].replace("-", "").replace(":", "").upper()
+            mac = ":".join(mac[i : i + 2] for i in range(0, len(mac), 2))
+            name = client.get("name")
+            blocked_clients[mac] = (
+                decode_name_with_fallback(name) if isinstance(name, str) else None
+            )
+        return blocked_clients
+
+    async def _async_client_blocklist_request(self, payload: dict) -> dict:
+        return await self._async_client_request(
+            "Client block list", "black_list", payload
+        )
+
+    async def async_rename_client(self, mac: str, name: str) -> bool:
+        """Rename one connected client and verify both its name and type."""
+        async with self._request_lock:
+            await self.async_login_if_needed()
+            if self._outer_id is not None:
+                raise UnsupportedFirmwareException(
+                    "Client renaming is not supported on legacy Deco firmware"
+                )
+
+            key = mac.replace("-", "").replace(":", "").upper()
+            client = await self._async_get_client_for_rename(key)
+            if decode_name_with_fallback(client["name"]) == name:
+                return False
+            client_type = client.get("client_type")
+            if not isinstance(client_type, str) or not client_type.strip():
+                raise UnsupportedFirmwareException(
+                    "Deco did not report the current client type; no rename was sent"
+                )
+
+            # Send the current type with the name because firmware applies them together.
+            await self._async_client_request(
+                "Rename client",
+                "client_list",
+                {
+                    "operation": "write",
+                    "params": {
+                        "client_list": [
+                            {
+                                "mac": "-".join(
+                                    key[i : i + 2] for i in range(0, 12, 2)
+                                ),
+                                "name": base64.b64encode(name.encode("utf-8")).decode(),
+                                "user_set_name_type": True,
+                                "client_type": client_type,
+                            }
+                        ]
+                    },
+                },
+            )
+            updated = await self._async_get_client_for_rename(key)
+            if (
+                decode_name_with_fallback(updated["name"]) != name
+                or updated.get("client_type") != client_type
+            ):
+                raise UnexpectedApiException("Deco did not verify the client rename")
+            return True
+
+    async def _async_get_client_for_rename(self, mac_key: str) -> dict:
+        response = await self._async_client_request(
+            "Read client for rename",
+            "client_list",
+            {"operation": "read", "params": {"device_mac": "default"}},
+        )
+        result = response.get("result")
+        clients = result.get("client_list") if isinstance(result, dict) else None
+        if not isinstance(clients, list):
+            raise UnexpectedApiException("Deco returned an invalid client list")
+        matches = [
+            client
+            for client in clients
+            if isinstance(client, dict)
+            and isinstance(client.get("mac"), str)
+            and client["mac"].replace("-", "").replace(":", "").upper() == mac_key
+        ]
+        if len(matches) != 1 or not isinstance(matches[0].get("name"), str):
+            raise UnexpectedApiException("Deco did not report one matching client")
+        return matches[0]
+
+    async def _async_client_request(
+        self, context: str, form: str, payload: dict
+    ) -> dict:
+        response = await self._async_post(
+            context,
+            f"{self._host}/cgi-bin/luci/;stok={self._stok}/admin/client",
+            params={"form": form},
+            data=self._encode_payload(payload),
+        )
+        data = (
+            self._decrypt_data(context, response["data"])
+            if "data" in response
+            else response
+        )
+        if not isinstance(data, dict):
+            raise UnexpectedApiException(f"{context}: invalid response from Deco")
+        self._check_authenticated_data_error_code(context, data)
+        return data
+
     def _generate_aes_key_and_iv(self):
         # TPLink requires key and IV to be a 16 digit number (no leading 0s)
         self._aes_key = secrets.randbelow(MAX_AES_KEY - MIN_AES_KEY + 1) + MIN_AES_KEY
@@ -662,7 +829,7 @@ class TplinkDecoApi:
             raise LoginForbiddenException(
                 (
                     "Login auth error. Likely caused by logging in with admin account on another device."
-                    " See https://github.com/amosyuen/ha-tplink-deco#manager-account."
+                    " See https://github.com/dkwolf1/ha-deco#manager-account."
                 )
             ) from err
 
