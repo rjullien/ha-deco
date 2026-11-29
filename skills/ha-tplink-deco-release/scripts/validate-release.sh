@@ -136,6 +136,6 @@ fi
 echo "Validation PASSED for version $VERSION (tag: $TAG)"
 echo ""
 echo "Next step:"
-echo "  gh release create ${TAG} --repo rjullien/ha-tplink-deco \\"
+echo "  gh release create ${TAG} --repo rjullien/ha-deco \\"
 echo "    --title \"v${VERSION} — <short description>\" \\"
 echo "    --notes \"<release notes>\""
