@@ -7,6 +7,7 @@ from typing import Callable
 
 from homeassistant.components.sensor import SensorEntity
 from homeassistant.components.sensor import SensorEntityDescription
+from homeassistant.components.sensor.const import DOMAIN as SENSOR_DOMAIN
 from homeassistant.components.sensor.const import SensorDeviceClass
 from homeassistant.components.sensor.const import SensorStateClass
 from homeassistant.config_entries import ConfigEntry
@@ -17,6 +18,8 @@ from homeassistant.const import UnitOfInformation
 from homeassistant.const import UnitOfTime
 from homeassistant.core import HomeAssistant
 from homeassistant.core import callback
+from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
@@ -24,6 +27,7 @@ from .const import COORDINATOR_CLIENTS_KEY
 from .const import COORDINATOR_DECOS_KEY
 from .const import COORDINATOR_MOBILE_KEY
 from .const import DOMAIN
+from .const import SIGNAL_DECO_ADDED
 from .coordinator import TpLinkDeco
 from .coordinator import TplinkDecoClientUpdateCoordinator
 from .coordinator import TplinkDecoUpdateCoordinator
@@ -46,6 +50,15 @@ class TplinkCoordinatorHealthSensorDescription(SensorEntityDescription):
 
     coordinator_key: str
     value_fn: Callable[[Any], Any]
+
+
+def _backhaul_type(deco: TpLinkDeco) -> str | None:
+    value = deco.connection_type
+    values = value if isinstance(value, list) else [value]
+    bands = ", ".join(
+        band.strip() for band in values if isinstance(band, str) and band.strip()
+    )
+    return bands or None
 
 
 DIAGNOSTIC_SENSOR_DESCRIPTIONS: tuple[TplinkDecoDiagnosticSensorDescription, ...] = (
@@ -121,11 +134,7 @@ DIAGNOSTIC_SENSOR_DESCRIPTIONS: tuple[TplinkDecoDiagnosticSensorDescription, ...
         name="Backhaul type",
         entity_category=EntityCategory.DIAGNOSTIC,
         entity_registry_enabled_default=False,
-        value_fn=lambda deco: (
-            deco.connection_type[0]
-            if isinstance(deco.connection_type, list) and deco.connection_type
-            else deco.connection_type
-        ),
+        value_fn=_backhaul_type,
     ),
     TplinkDecoDiagnosticSensorDescription(
         key="backhaul_speed",
@@ -276,13 +285,16 @@ async def async_setup_entry(
     coordinator_decos = data[COORDINATOR_DECOS_KEY]
     coordinator_clients = data[COORDINATOR_CLIENTS_KEY]
     coordinator_mobile = data[COORDINATOR_MOBILE_KEY]
+    registry = er.async_get(hass)
 
     tracked_decos = set()
     added_diagnostic_keys: dict[str, set[str]] = {}
-    total_sensors_added = False
+    totals_added: set[str] = set()
+    health_added = False
 
     def add_sensors_for_deco(
         deco: TpLinkDeco | None,
+        directions: tuple[str, ...] = ("down", "up"),
     ):
         name_prefix = "Total" if deco is None else deco.name
         unique_id_prefix = (
@@ -295,19 +307,12 @@ async def async_setup_entry(
             TplinkTotalClientDataRateSensor(
                 coordinator_decos,
                 coordinator_clients,
-                f"{name_prefix} Down",
-                f"{unique_id_prefix}_down",
-                "down_kilobytes_per_s",
+                f"{name_prefix} {direction.title()}",
+                f"{unique_id_prefix}_{direction}",
+                f"{direction}_kilobytes_per_s",
                 deco,
-            ),
-            TplinkTotalClientDataRateSensor(
-                coordinator_decos,
-                coordinator_clients,
-                f"{name_prefix} Up",
-                f"{unique_id_prefix}_up",
-                "up_kilobytes_per_s",
-                deco,
-            ),
+            )
+            for direction in directions
         ]
 
         async_add_entities(entities)
@@ -315,26 +320,51 @@ async def async_setup_entry(
     client_count_tracked_decos = set()
 
     @callback
-    def check_new_decos():
-        """Add sensors for newly discovered decos (and total sensors once)."""
-        nonlocal total_sensors_added
-
-        # The total sensors need the master deco for their unique ids. If the
-        # master is not known yet (e.g. degraded first refresh), do not give
-        # up: this runs again on every coordinator update.
-        if not total_sensors_added and coordinator_decos.data.master_deco is not None:
-            add_sensors_for_deco(None)  # Total sensors
-            master_deco = coordinator_decos.data.master_deco
+    def add_master_sensors():
+        """Add master diagnostics and the applicable throughput totals."""
+        nonlocal health_added
+        master = coordinator_decos.data.master_deco
+        if master is None:
+            return
+        if not health_added:
             async_add_entities(
                 TplinkCoordinatorHealthSensor(
                     coordinator_decos,
                     data[description.coordinator_key],
-                    master_deco.mac,
+                    master.mac,
                     description,
                 )
                 for description in COORDINATOR_HEALTH_SENSOR_DESCRIPTIONS
             )
-            total_sensors_added = True
+            health_added = True
+
+        if len(totals_added) == 2:
+            return
+        has_satellite = any(
+            mac != master.mac and not deco.master
+            for mac, deco in coordinator_decos.data.decos.items()
+        )
+        directions = []
+        for direction in ("down", "up"):
+            if direction in totals_added:
+                continue
+            if not has_satellite:
+                # Keep registered totals usable after upgrading a standalone setup.
+                entity_id = registry.async_get_entity_id(
+                    SENSOR_DOMAIN, DOMAIN, f"{master.mac}_total_{direction}"
+                )
+                existing = registry.async_get(entity_id) if entity_id else None
+                if existing is None or existing.config_entry_id != entry.entry_id:
+                    continue
+            directions.append(direction)
+        if directions:
+            add_sensors_for_deco(None, tuple(directions))
+            totals_added.update(directions)
+
+    @callback
+    def check_new_decos():
+        """Add sensors as Decos and diagnostic values become available."""
+        add_master_sensors()
 
         for mac, deco in coordinator_decos.data.decos.items():
             if mac not in tracked_decos:
@@ -374,6 +404,9 @@ async def async_setup_entry(
     # it fires after the new data is committed and also covers decos restored
     # from the entity registry (which never emit the "added" signal).
     coordinator_decos.on_close(coordinator_decos.async_add_listener(check_new_decos))
+    coordinator_decos.on_close(
+        async_dispatcher_connect(hass, SIGNAL_DECO_ADDED, check_new_decos)
+    )
 
     @callback
     def add_untracked_client_count_sensors():

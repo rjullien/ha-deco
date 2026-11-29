@@ -146,6 +146,7 @@ async def test_restored_tracker_keeps_presence_until_first_client_refresh(
         "",
         "",
         True,
+        enabled_by_default=True,
     )
 
     assert tracker.is_connected is expected_connected
