@@ -84,11 +84,29 @@ async def test_already_blocked_is_not_written_again(api):
 
 
 @pytest.mark.asyncio
+async def test_get_blocked_clients_holds_request_lock(api):
+    async def post(*args, **kwargs):
+        assert api._request_lock.locked()
+        return {"data": EMPTY_LIST}
+
+    api._async_post.side_effect = post
+
+    assert await api.async_get_blocked_clients() == {}
+    api._async_post.assert_awaited_once()
+
+
+@pytest.mark.asyncio
 async def test_timeout_does_not_repeat_the_write(api):
     api._async_post.side_effect = [{"data": EMPTY_LIST}, TimeoutException()]
     with pytest.raises(TimeoutException):
         await api.async_set_client_blocked(MAC, True)
     assert api._async_post.await_count == 2
+    writes = [
+        call.kwargs
+        for call in api._async_post.await_args_list
+        if call.kwargs["data"]["operation"] == "block"
+    ]
+    assert len(writes) == 1
 
 
 @pytest.mark.asyncio

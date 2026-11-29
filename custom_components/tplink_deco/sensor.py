@@ -12,6 +12,7 @@ from homeassistant.components.sensor.const import SensorDeviceClass
 from homeassistant.components.sensor.const import SensorStateClass
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EntityCategory
+from homeassistant.const import SIGNAL_STRENGTH_DECIBELS_MILLIWATT
 from homeassistant.const import UnitOfDataRate
 from homeassistant.const import UnitOfFrequency
 from homeassistant.const import UnitOfInformation
@@ -87,6 +88,52 @@ DIAGNOSTIC_SENSOR_DESCRIPTIONS: tuple[TplinkDecoDiagnosticSensorDescription, ...
         entity_category=EntityCategory.DIAGNOSTIC,
         entity_registry_enabled_default=False,
         value_fn=lambda deco: deco.bssid_band5,
+    ),
+    TplinkDecoDiagnosticSensorDescription(
+        key="signal_strength_2_4ghz",
+        name="Signal strength 2.4 GHz",
+        device_class=SensorDeviceClass.SIGNAL_STRENGTH,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=True,
+        native_unit_of_measurement=SIGNAL_STRENGTH_DECIBELS_MILLIWATT,
+        state_class=SensorStateClass.MEASUREMENT,
+        value_fn=lambda deco: deco.signal_strength_band2_4,
+    ),
+    TplinkDecoDiagnosticSensorDescription(
+        key="signal_strength_5ghz",
+        name="Signal strength 5 GHz",
+        device_class=SensorDeviceClass.SIGNAL_STRENGTH,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=True,
+        native_unit_of_measurement=SIGNAL_STRENGTH_DECIBELS_MILLIWATT,
+        state_class=SensorStateClass.MEASUREMENT,
+        value_fn=lambda deco: deco.signal_strength_band5,
+    ),
+    TplinkDecoDiagnosticSensorDescription(
+        key="signal_strength_6ghz",
+        name="Signal strength 6 GHz",
+        device_class=SensorDeviceClass.SIGNAL_STRENGTH,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+        native_unit_of_measurement=SIGNAL_STRENGTH_DECIBELS_MILLIWATT,
+        state_class=SensorStateClass.MEASUREMENT,
+        value_fn=lambda deco: deco.signal_strength_band6,
+    ),
+    TplinkDecoDiagnosticSensorDescription(
+        key="internet_status_message",
+        name="Internet status message",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=True,
+        value_fn=lambda deco: deco.internet_status_message,
+    ),
+    TplinkDecoDiagnosticSensorDescription(
+        key="wired_port_speed_min",
+        name="Minimum wired port speed",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=True,
+        native_unit_of_measurement=UnitOfDataRate.MEGABITS_PER_SECOND,
+        state_class=SensorStateClass.MEASUREMENT,
+        value_fn=lambda deco: deco.wired_port_speed_min,
     ),
     TplinkDecoDiagnosticSensorDescription(
         key="connection_type",
@@ -210,6 +257,14 @@ COORDINATOR_HEALTH_SENSOR_DESCRIPTIONS: tuple[
         value_fn=lambda coordinator: coordinator.health.timeout_count,
     ),
     TplinkCoordinatorHealthSensorDescription(
+        key="client_suspect_client_list_count",
+        name="Suspicious client lists",
+        coordinator_key=COORDINATOR_CLIENTS_KEY,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+        value_fn=lambda coordinator: coordinator.health.suspect_client_list_count,
+    ),
+    TplinkCoordinatorHealthSensorDescription(
         key="client_query_mode",
         name="Client query mode",
         coordinator_key=COORDINATOR_CLIENTS_KEY,
@@ -239,6 +294,11 @@ async def async_setup_entry(
     coordinator_wireless = data.get(COORDINATOR_WIRELESS_KEY)
     registry = er.async_get(hass)
 
+    tracked_decos = set()
+    added_diagnostic_keys: dict[str, set[str]] = {}
+    totals_added: set[str] = set()
+    health_added = False
+
     def add_sensors_for_deco(
         deco: TpLinkDeco | None,
         directions: tuple[str, ...] = ("down", "up"),
@@ -262,27 +322,9 @@ async def async_setup_entry(
             for direction in directions
         ]
 
-        if deco is not None:
-            for description in DIAGNOSTIC_SENSOR_DESCRIPTIONS:
-                value = description.value_fn(deco)
-
-                if value is None or value == "" or value == []:
-                    continue
-
-                entities.append(
-                    TplinkDecoDiagnosticSensor(
-                        coordinator_decos,
-                        deco.mac,
-                        description,
-                    )
-                )
-
         async_add_entities(entities)
 
-    tracked_decos = set()
     client_count_tracked_decos = set()
-    totals_added: set[str] = set()
-    health_added = False
 
     @callback
     def add_master_sensors():
@@ -291,7 +333,6 @@ async def async_setup_entry(
         master = coordinator_decos.data.master_deco
         if master is None:
             return
-
         if not health_added:
             async_add_entities(
                 TplinkCoordinatorHealthSensor(
@@ -328,21 +369,51 @@ async def async_setup_entry(
             totals_added.update(directions)
 
     @callback
-    def add_untracked_deco_sensors():
-        """Add sensor entities for newly discovered Decos."""
+    def check_new_decos():
+        """Add sensors as Decos and diagnostic values become available."""
         add_master_sensors()
 
         for mac, deco in coordinator_decos.data.decos.items():
-            if mac in tracked_decos:
-                continue
+            if mac not in tracked_decos:
+                _LOGGER.debug(
+                    "check_new_decos: Adding deco sensors for mac=%s", deco.mac
+                )
+                add_sensors_for_deco(deco)
+                tracked_decos.add(mac)
 
-            _LOGGER.debug(
-                "add_untracked_deco_sensors: Adding deco sensors for mac=%s", deco.mac
-            )
-            add_sensors_for_deco(deco)
-            tracked_decos.add(mac)
+            added_keys = added_diagnostic_keys.setdefault(mac, set())
+            entities = []
+            new_keys = []
+            for description in DIAGNOSTIC_SENSOR_DESCRIPTIONS:
+                if description.key in added_keys:
+                    continue
 
-    add_untracked_deco_sensors()
+                value = description.value_fn(deco)
+                if value is None or value == "" or value == []:
+                    continue
+
+                entities.append(
+                    TplinkDecoDiagnosticSensor(
+                        coordinator_decos,
+                        deco.mac,
+                        description,
+                    )
+                )
+                new_keys.append(description.key)
+
+            if entities:
+                async_add_entities(entities)
+                added_keys.update(new_keys)
+
+    check_new_decos()
+
+    # Use a coordinator listener instead of the SIGNAL_DECO_ADDED dispatcher:
+    # it fires after the new data is committed and also covers decos restored
+    # from the entity registry (which never emit the "added" signal).
+    coordinator_decos.on_close(coordinator_decos.async_add_listener(check_new_decos))
+    coordinator_decos.on_close(
+        async_dispatcher_connect(hass, SIGNAL_DECO_ADDED, check_new_decos)
+    )
 
     @callback
     def add_untracked_client_count_sensors():
@@ -371,11 +442,6 @@ async def async_setup_entry(
         coordinator_clients.async_add_listener(add_untracked_client_count_sensors)
     )
     add_untracked_client_count_sensors()
-
-    coordinator_decos.on_close(
-        async_dispatcher_connect(hass, SIGNAL_DECO_ADDED, add_untracked_deco_sensors)
-    )
-    entry.async_on_unload(coordinator_decos.async_add_listener(add_master_sensors))
 
     mobile_data_sensor_added = False
 
@@ -537,11 +603,6 @@ class TplinkTotalClientDataRateSensor(CoordinatorEntity, SensorEntity):
         )
 
     @callback
-    async def async_on_demand_update(self):
-        """Request update from coordinator."""
-        await self.coordinator.async_request_refresh()
-
-    @callback
     def _handle_coordinator_update(self) -> None:
         """Handle updated data from the coordinator."""
         self._update_state()
@@ -616,9 +677,9 @@ class TplinkDecoClientCountSensor(CoordinatorEntity, SensorEntity):
         self._update_state()
 
     @property
-    def _deco(self) -> TpLinkDeco:
+    def _deco(self) -> TpLinkDeco | None:
         """Return current deco object."""
-        return self._coordinator_decos.data.decos[self._deco_mac]
+        return self._coordinator_decos.data.decos.get(self._deco_mac)
 
     @property
     def device_info(self) -> DeviceInfo:
@@ -663,9 +724,9 @@ class TplinkDecoDiagnosticSensor(CoordinatorEntity, SensorEntity):
         self._attr_has_entity_name = True
 
     @property
-    def _deco(self) -> TpLinkDeco:
+    def _deco(self) -> TpLinkDeco | None:
         """Return current deco object."""
-        return self.coordinator.data.decos[self._deco_mac]
+        return self.coordinator.data.decos.get(self._deco_mac)
 
     @property
     def device_info(self) -> DeviceInfo:
@@ -676,7 +737,10 @@ class TplinkDecoDiagnosticSensor(CoordinatorEntity, SensorEntity):
 
     @property
     def native_value(self):
-        value = self.entity_description.value_fn(self._deco)
+        deco = self._deco
+        if deco is None:
+            return None
+        value = self.entity_description.value_fn(deco)
         if value is None or value == "" or value == []:
             return None
         return value
@@ -709,7 +773,7 @@ class TplinkCoordinatorHealthSensor(CoordinatorEntity, SensorEntity):
     @property
     def device_info(self) -> DeviceInfo:
         """Return device info for the master Deco."""
-        master_deco = self._coordinator_decos.data.decos[self._master_deco_mac]
+        master_deco = self._coordinator_decos.data.decos.get(self._master_deco_mac)
         return create_device_info(master_deco, master_deco, self._coordinator_decos)
 
     @property

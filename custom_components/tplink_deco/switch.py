@@ -30,22 +30,32 @@ def polling_unique_id(config_entry_id: str) -> str:
 def _migrate_polling_switch_unique_id(
     hass: HomeAssistant, config_entry: ConfigEntry
 ) -> None:
-    """Migrate the legacy polling switch without changing its entity ID."""
+    """Migrate legacy polling switch IDs without changing their entity IDs."""
     registry = er.async_get(hass)
-    entity_id = registry.async_get_entity_id(
-        SWITCH_DOMAIN, DOMAIN, LEGACY_POLLING_UNIQUE_ID
+    target_unique_id = polling_unique_id(config_entry.entry_id)
+    legacy_unique_ids = (
+        f"{config_entry.entry_id}_polling",
+        LEGACY_POLLING_UNIQUE_ID,
     )
-    if entity_id is None:
-        return
+    for unique_id in legacy_unique_ids:
+        entity_id = registry.async_get_entity_id(SWITCH_DOMAIN, DOMAIN, unique_id)
+        if entity_id is None:
+            continue
 
-    entry = registry.async_get(entity_id)
-    if entry is None or entry.config_entry_id != config_entry.entry_id:
-        return
+        entry = registry.async_get(entity_id)
+        if entry is None or entry.config_entry_id != config_entry.entry_id:
+            continue
 
-    registry.async_update_entity(
-        entity_id,
-        new_unique_id=polling_unique_id(config_entry.entry_id),
-    )
+        if (
+            registry.async_get_entity_id(SWITCH_DOMAIN, DOMAIN, target_unique_id)
+            is not None
+        ):
+            continue
+
+        registry.async_update_entity(
+            entity_id,
+            new_unique_id=target_unique_id,
+        )
 
 
 async def async_setup_entry(

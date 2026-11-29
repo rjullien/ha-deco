@@ -1,8 +1,10 @@
 """Tests for wireless network status support."""
 
+import logging
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from unittest.mock import MagicMock
+from unittest.mock import call
 from unittest.mock import patch
 
 from homeassistant.exceptions import ConfigEntryAuthFailed
@@ -16,6 +18,8 @@ from custom_components.tplink_deco.const import COORDINATOR_DECOS_KEY
 from custom_components.tplink_deco.const import COORDINATOR_MOBILE_KEY
 from custom_components.tplink_deco.const import COORDINATOR_WIRELESS_KEY
 from custom_components.tplink_deco.const import DOMAIN
+from custom_components.tplink_deco.coordinator import TpLinkDeco
+from custom_components.tplink_deco.coordinator import TpLinkDecoData
 from custom_components.tplink_deco.exceptions import LoginInvalidException
 from custom_components.tplink_deco.exceptions import TimeoutException
 from custom_components.tplink_deco.sensor import TplinkDecoWirelessChannelSensor
@@ -374,6 +378,27 @@ async def test_wireless_coordinator_propagates_auth_failure():
 
 
 @pytest.mark.asyncio
+async def test_wireless_failure_does_not_change_main_deco_state():
+    master = TpLinkDeco("AA:BB:CC:DD:EE:01")
+    main_data = TpLinkDecoData(master, {master.mac: master})
+    main_coordinator = MagicMock(
+        paused=False,
+        data=main_data,
+        last_update_success=True,
+    )
+    coordinator = _coordinator(TimeoutException("wireless timeout"))
+    coordinator._deco_coordinator = main_coordinator
+    coordinator.api.clear_auth = MagicMock()
+
+    with pytest.raises(UpdateFailed):
+        await coordinator._async_update_data()
+
+    assert main_coordinator.data is main_data
+    assert main_coordinator.last_update_success is True
+    coordinator.api.clear_auth.assert_not_called()
+
+
+@pytest.mark.asyncio
 async def test_wireless_coordinator_respects_polling_pause():
     coordinator = _coordinator({"band2_4": {"host": {"enable": "on"}}})
     coordinator._deco_coordinator.paused = True
@@ -381,6 +406,21 @@ async def test_wireless_coordinator_respects_polling_pause():
 
     assert await coordinator._async_update_data() == {"main": False}
     coordinator.api.async_get_wireless.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_wireless_coordinator_reads_wlan_once_per_cycle():
+    config = {"band2_4": {"host": {"enable": True}}}
+    coordinator = _coordinator(config, config)
+
+    await coordinator._async_update_data()
+    assert coordinator.api.async_get_wireless.await_args_list == [call("wlan")]
+
+    await coordinator._async_update_data()
+    assert coordinator.api.async_get_wireless.await_args_list == [
+        call("wlan"),
+        call("wlan"),
+    ]
 
 
 @pytest.mark.asyncio
@@ -409,6 +449,49 @@ async def test_async_get_wireless_uses_read_operation():
         params={"form": "wlan"},
         data="payload",
     )
+
+
+@pytest.mark.asyncio
+async def test_async_get_wireless_does_not_log_ssid_or_password(
+    api, mock_session, caplog
+):
+    ssid = "private-network-name"
+    password = "private-wireless-password"
+    psk = "private-wireless-psk"
+    payload = {
+        "error_code": 0,
+        "result": {
+            "band2_4": {
+                "host": {
+                    "enable": "on",
+                    "ssid": ssid,
+                    "password": password,
+                    "psk": psk,
+                }
+            }
+        },
+    }
+    api._aes_key_bytes = b"0123456789abcdef"
+    api._aes_iv_bytes = b"abcdef0123456789"
+    api._stok = "token"
+    api._cookie = "sysauth=abc"
+    api._seq = 1
+    api.async_login_if_needed = AsyncMock()
+    api._encode_payload = MagicMock(return_value="request-payload")
+    response = MagicMock()
+    response.status = 200
+    response.history = ()
+    response.headers.getall.return_value = []
+    response.json = AsyncMock(return_value={"data": api._encode_data(payload)})
+    response.raise_for_status = MagicMock()
+    mock_session.post.return_value = response
+
+    caplog.set_level(logging.DEBUG, logger="custom_components.tplink_deco")
+
+    assert await api.async_get_wireless("wlan") == payload["result"]
+    assert ssid not in caplog.text
+    assert password not in caplog.text
+    assert psk not in caplog.text
 
 
 @pytest.mark.asyncio

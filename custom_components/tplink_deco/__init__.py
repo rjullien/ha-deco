@@ -21,8 +21,12 @@ from homeassistant.const import ATTR_DEVICE_ID
 from homeassistant.const import CONF_HOST
 from homeassistant.const import CONF_PASSWORD
 from homeassistant.const import CONF_USERNAME
+from homeassistant.const import STATE_HOME
+from homeassistant.const import STATE_UNAVAILABLE
+from homeassistant.const import STATE_UNKNOWN
 from homeassistant.core import HomeAssistant
 from homeassistant.core import ServiceCall
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry
 from homeassistant.helpers import entity_registry
 from homeassistant.helpers import restore_state
@@ -111,19 +115,14 @@ def deco_mac_from_identifiers(identifiers) -> str | None:
 
 async def async_create_and_refresh_coordinators(
     hass: HomeAssistant,
-    config_data: dict[str:Any],
-    config_entry: ConfigEntry = None,
+    config_data: dict[str, Any],
+    config_entry: ConfigEntry,
     consider_home_seconds=1,
     update_interval: timedelta = None,
     deco_data: TpLinkDecoData = None,
-    client_data: dict[str:TpLinkDecoClient] = None,
+    client_data: dict[str, TpLinkDecoClient] = None,
 ):
-    host = config_data.get(CONF_HOST)
-    username = config_data.get(CONF_USERNAME)
-    password = config_data.get(CONF_PASSWORD)
-    timeout_error_retries = config_data.get(CONF_TIMEOUT_ERROR_RETRIES)
-    timeout_seconds = config_data.get(CONF_TIMEOUT_SECONDS)
-    verify_ssl = config_data.get(CONF_VERIFY_SSL)
+    api = create_api(hass, config_data)
     device_list_interval_seconds = config_data.get(CONF_DEVICE_LIST_INTERVAL)
     if device_list_interval_seconds is None:
         device_list_interval_seconds = (
@@ -133,17 +132,6 @@ async def async_create_and_refresh_coordinators(
         )
     else:
         device_list_interval_seconds = int(device_list_interval_seconds)
-    session = async_get_clientsession(hass)
-
-    api = TplinkDecoApi(
-        session,
-        host,
-        username,
-        password,
-        verify_ssl,
-        timeout_error_retries,
-        timeout_seconds,
-    )
     deco_coordinator = TplinkDecoUpdateCoordinator(
         hass,
         api,
@@ -162,7 +150,6 @@ async def async_create_and_refresh_coordinators(
     # any entries that are actually Decos before client entities are created.
     if client_data:
         _remove_discovered_decos_from_clients(client_data, deco_coordinator.data)
-
     clients_coordinator = TplinkDecoClientUpdateCoordinator(
         hass,
         api,
@@ -192,6 +179,19 @@ async def async_create_and_refresh_coordinators(
         COORDINATOR_MOBILE_KEY: mobile_coordinator,
         COORDINATOR_WIRELESS_KEY: wireless_coordinator,
     }
+
+
+def create_api(hass: HomeAssistant, config_data: dict[str, Any]) -> TplinkDecoApi:
+    """Create a TplinkDecoApi from config data."""
+    return TplinkDecoApi(
+        async_get_clientsession(hass),
+        config_data.get(CONF_HOST),
+        config_data.get(CONF_USERNAME),
+        config_data.get(CONF_PASSWORD),
+        config_data.get(CONF_VERIFY_SSL),
+        config_data.get(CONF_TIMEOUT_ERROR_RETRIES),
+        config_data.get(CONF_TIMEOUT_SECONDS),
+    )
 
 
 async def async_create_config_data(hass: HomeAssistant, config_entry: ConfigEntry):
@@ -232,6 +232,13 @@ async def async_create_config_data(hass: HomeAssistant, config_entry: ConfigEntr
         else:
             client = TpLinkDecoClient(entry.unique_id)
             client.name = normalize_name(entry.original_name)
+            stored_state = getattr(state.state, "state", None)
+            client.online = stored_state == STATE_HOME
+            client.restored_state_available = stored_state not in (
+                STATE_UNAVAILABLE,
+                STATE_UNKNOWN,
+                None,
+            )
             client_data[entry.unique_id] = client
 
     return await async_create_and_refresh_coordinators(
@@ -318,6 +325,9 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: ConfigEntry):
             config_entry.data[CONF_WIFI_OPTIMIZATION_FINGERPRINT],
         )
 
+    # Must be awaited (not wrapped in a task): otherwise unload can race
+    # platform setup, and modern Home Assistant requires setup to be complete
+    # before async_setup_entry returns.
     await hass.config_entries.async_forward_entry_setups(config_entry, PLATFORMS)
 
     config_entry.async_create_background_task(
@@ -342,21 +352,67 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: ConfigEntry):
     if syslog_forwarder is not None:
         data[SYSLOG_FORWARDER_KEY] = syslog_forwarder
 
+    _async_register_services(hass)
+
+    config_entry.async_on_unload(config_entry.add_update_listener(update_listener))
+
+    return True
+
+
+def _async_register_services(hass: HomeAssistant) -> None:
+    """Register integration services once for all config entries."""
+    if hass.services.has_service(DOMAIN, SERVICE_REBOOT_DECO):
+        return
+
+    def _iter_deco_coordinators():
+        for entry_data in hass.data.get(DOMAIN, {}).values():
+            coordinator = entry_data.get(COORDINATOR_DECOS_KEY)
+            if coordinator is not None:
+                yield coordinator
+
     async def async_reboot_deco(service: ServiceCall) -> None:
         dr = device_registry.async_get(hass=hass)
-        device_ids = cast([str], service.data.get(ATTR_DEVICE_ID))
+        device_ids = cast(list[str], service.data.get(ATTR_DEVICE_ID))
         macs = []
         for device_id in device_ids:
             device = dr.async_get(device_id)
             if device is None:
-                raise Exception(f"Device ID {device_id} is not a TP-Link Deco device")
+                raise HomeAssistantError(
+                    f"Device ID {device_id} is not a TP-Link Deco device"
+                )
             mac = deco_mac_from_identifiers(device.identifiers)
             if mac is None:
-                raise Exception(
-                    f"Device ID {device_id} does not have {DOMAIN} MAC identifier"
+                raise HomeAssistantError(
+                    f"Device ID {device_id} does not have a {DOMAIN} MAC identifier"
                 )
             macs.append(mac)
-        await deco_coordinator.api.async_reboot_decos(macs)
+
+        # Route each MAC to the config entry that owns it (multi-entry safe).
+        remaining = set(macs)
+        for coordinator in _iter_deco_coordinators():
+            entry_macs = [mac for mac in remaining if mac in coordinator.data.decos]
+            if entry_macs:
+                await coordinator.api.async_reboot_decos(entry_macs)
+                remaining.difference_update(entry_macs)
+        if remaining:
+            raise HomeAssistantError(
+                f"No loaded TP-Link Deco entry owns these devices: {sorted(remaining)}"
+            )
+
+    async def handle_pause_polling(service: ServiceCall) -> None:
+        """Handle pause polling service."""
+        for coordinator in _iter_deco_coordinators():
+            if not coordinator.paused:
+                coordinator.paused = True
+                _LOGGER.info("TP-Link Deco polling paused")
+
+    async def handle_resume_polling(service: ServiceCall) -> None:
+        """Handle resume polling service."""
+        for coordinator in _iter_deco_coordinators():
+            if coordinator.paused:
+                coordinator.paused = False
+                _LOGGER.info("TP-Link Deco polling resumed")
+                await coordinator.async_request_refresh()
 
     hass.services.async_register(
         DOMAIN,
@@ -368,30 +424,8 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: ConfigEntry):
             }
         ),
     )
-
-    async def handle_pause_polling(service: ServiceCall) -> None:
-        """Handle pause polling service."""
-        await async_pause_polling(hass, config_entry)
-
-    async def handle_resume_polling(service: ServiceCall) -> None:
-        """Handle resume polling service."""
-        await async_resume_polling(hass, config_entry)
-
-    hass.services.async_register(
-        DOMAIN,
-        SERVICE_PAUSE_POLLING,
-        handle_pause_polling,
-    )
-
-    hass.services.async_register(
-        DOMAIN,
-        SERVICE_RESUME_POLLING,
-        handle_resume_polling,
-    )
-
-    config_entry.async_on_unload(config_entry.add_update_listener(update_listener))
-
-    return True
+    hass.services.async_register(DOMAIN, SERVICE_PAUSE_POLLING, handle_pause_polling)
+    hass.services.async_register(DOMAIN, SERVICE_RESUME_POLLING, handle_resume_polling)
 
 
 async def async_unload_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> bool:
@@ -446,8 +480,10 @@ async def async_unload_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> 
         await deco_coordinator.api.async_logout()
 
     hass.data[DOMAIN].pop(config_entry.entry_id, None)
-    hass.services.async_remove(DOMAIN, SERVICE_PAUSE_POLLING)
-    hass.services.async_remove(DOMAIN, SERVICE_RESUME_POLLING)
+    if not hass.data[DOMAIN]:
+        hass.services.async_remove(DOMAIN, SERVICE_REBOOT_DECO)
+        hass.services.async_remove(DOMAIN, SERVICE_PAUSE_POLLING)
+        hass.services.async_remove(DOMAIN, SERVICE_RESUME_POLLING)
 
     return True
 
@@ -476,38 +512,40 @@ async def async_migrate_entry(hass, config_entry: ConfigEntry):
     """Migrate old entry."""
     _LOGGER.debug("Migrating from version %s", config_entry.version)
 
-    new = {**config_entry.data}
     version = config_entry.version
+    new = {**config_entry.data}
 
     if version == 1:
-        version = 2
         new[CONF_VERIFY_SSL] = True
+        version = 2
 
     if version == 2:
-        version = 3
         new[CONF_TIMEOUT_ERROR_RETRIES] = DEFAULT_TIMEOUT_ERROR_RETRIES
+        version = 3
 
     if version == 3:
-        version = 4
         new[CONF_TIMEOUT_SECONDS] = DEFAULT_TIMEOUT_SECONDS
+        version = 4
 
     if version == 4:
-        version = 5
         new[CONF_CLIENT_PREFIX] = ""
         new[CONF_CLIENT_POSTFIX] = ""
         new[CONF_DECO_PREFIX] = ""
         new[CONF_DECO_POSTFIX] = DEFAULT_DECO_POSTFIX
+        version = 5
 
     if version == 5:
-        version = 6
         new[CONF_HOST] = f"http://{new[CONF_HOST]}"
+        version = 6
 
     if version == 6:
         version = 7
         new[CONF_LINK_CLIENT_DEVICES] = DEFAULT_LINK_CLIENT_DEVICES
 
-    hass.config_entries.async_update_entry(config_entry, data=new, version=version)
-
-    _LOGGER.info("Migration to version %s successful", version)
+    if version != config_entry.version:
+        # ConfigEntry attributes are read-only in recent Home Assistant:
+        # the version must be updated through async_update_entry.
+        hass.config_entries.async_update_entry(config_entry, data=new, version=version)
+        _LOGGER.info("Migration to version %s successful", version)
 
     return True

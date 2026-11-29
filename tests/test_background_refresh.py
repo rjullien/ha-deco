@@ -8,15 +8,20 @@ from unittest.mock import patch
 import pytest
 
 from custom_components.tplink_deco import async_setup_entry
+from custom_components.tplink_deco import config_flow
+from custom_components.tplink_deco import wifi_optimization
+from custom_components.tplink_deco.const import CONF_EXPERIMENTAL_WIFI_OPTIMIZATION
 from custom_components.tplink_deco.const import COORDINATOR_CLIENTS_KEY
 from custom_components.tplink_deco.const import COORDINATOR_DECOS_KEY
 from custom_components.tplink_deco.const import COORDINATOR_MOBILE_KEY
 from custom_components.tplink_deco.const import COORDINATOR_WIRELESS_KEY
+from custom_components.tplink_deco.const import DOMAIN
+from custom_components.tplink_deco.const import WIFI_OPTIMIZATION_KEY
 
 
 @pytest.mark.asyncio
-async def test_initial_optional_refreshes_remain_background_tasks():
-    """Ensure initial refreshes do not create foreground debouncer tasks."""
+async def test_default_wifi_optimization_setup_skips_tmp_connection():
+    """Default setup does not initialize optional Wi-Fi controls or transport."""
     deco_coordinator = MagicMock()
     clients_coordinator = MagicMock()
     wireless_coordinator = MagicMock()
@@ -44,10 +49,14 @@ async def test_initial_optional_refreshes_remain_background_tasks():
     config_entry.entry_id = "entry"
     config_entry.data = {}
     config_entry.async_create_background_task.side_effect = capture_background_task
+    services = SimpleNamespace(
+        has_service=MagicMock(return_value=False),
+        async_register=MagicMock(),
+    )
     hass = SimpleNamespace(
         data={},
         config_entries=SimpleNamespace(async_forward_entry_setups=AsyncMock()),
-        services=SimpleNamespace(async_register=MagicMock()),
+        services=services,
     )
 
     with (
@@ -59,9 +68,31 @@ async def test_initial_optional_refreshes_remain_background_tasks():
             "custom_components.tplink_deco.async_setup_syslog_forwarder",
             new=AsyncMock(return_value=None),
         ),
+        patch("custom_components.tplink_deco.DecoWifiOptimization") as optimization,
+        patch.object(config_flow, "read_ssh_fingerprint") as read_fingerprint,
+        patch.object(
+            wifi_optimization.socket, "create_connection"
+        ) as create_connection,
+        patch.object(
+            config_flow, "async_process_requirements", new=AsyncMock()
+        ) as config_requirements,
+        patch.object(
+            wifi_optimization, "async_process_requirements", new=AsyncMock()
+        ) as tmp_requirements,
+        patch.object(
+            wifi_optimization.DecoWifiOptimization, "_new_client"
+        ) as create_tmp_client,
     ):
         assert await async_setup_entry(hass, config_entry) is True
 
+    assert config_entry.data.get(CONF_EXPERIMENTAL_WIFI_OPTIMIZATION, False) is False
+    assert WIFI_OPTIMIZATION_KEY not in hass.data[DOMAIN][config_entry.entry_id]
+    optimization.assert_not_called()
+    read_fingerprint.assert_not_called()
+    create_connection.assert_not_called()
+    config_requirements.assert_not_awaited()
+    tmp_requirements.assert_not_awaited()
+    create_tmp_client.assert_not_called()
     deco_coordinator.api.async_get_blocked_clients.assert_not_called()
 
     clients_coordinator.async_refresh.assert_called_once_with()

@@ -82,6 +82,27 @@ async def test_writes_one_client_with_existing_type_and_reads_it_back(api):
 
 
 @pytest.mark.asyncio
+async def test_rename_holds_request_lock_for_all_posts(api):
+    responses = iter(
+        [
+            _client_list("Display"),
+            {"error_code": 0},
+            _client_list(NEW_NAME),
+        ]
+    )
+
+    async def post(*args, **kwargs):
+        assert api._request_lock.locked()
+        return next(responses)
+
+    api._async_post.side_effect = post
+
+    assert await api.async_rename_client(MAC, NEW_NAME)
+    assert api._async_post.await_count == 3
+    assert not api._request_lock.locked()
+
+
+@pytest.mark.asyncio
 async def test_matching_name_is_a_no_op(api):
     api._async_post.return_value = _client_list(NEW_NAME)
     assert not await api.async_rename_client(MAC, NEW_NAME)
