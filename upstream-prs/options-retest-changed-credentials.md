@@ -2,6 +2,8 @@
 
 Title: Re-test changed credentials after an options validation error
 
+> Not opened: superseded — dkwolf1/ha-deco already re-tests changed credentials; amosyuen is unmaintained.
+
 ## Summary
 
 The options flow can save new credentials without testing them.
