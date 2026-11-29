@@ -315,8 +315,6 @@ class TpLinkDeco:
         self.signal_strength_band6 = coerce_int(signal_strength.get("band6"))
         self.internet_status_message = data.get("inet_error_msg")
         self.parent_mac = data.get("previous") or None
-        self.parent_device_id = data.get("parent_device_id")
-        self.device_id = data.get("device_id")
         self.easymesh_role = data.get("easymesh_role")
         rx_rates = data.get("rx_rate_list")
         if not isinstance(rx_rates, dict):

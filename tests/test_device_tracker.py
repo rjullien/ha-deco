@@ -239,6 +239,15 @@ def test_explicit_uplink_takes_priority_and_works_on_ethernet():
     assert _topology(main, parent, child).uplinks == {}
 
 
+def test_wired_satellite_resolves_parent_with_normalized_device_id():
+    main = _node(1, "Main", role="master", device_id="MASTERID")
+    satellite = _node(
+        2, "Satellite", parent_device_id=" MASTERID ", connection_type=["ethernet"]
+    )
+
+    assert _topology(main, satellite).uplinks == {satellite.mac: main.mac}
+
+
 def test_exact_bssid_match_wins_over_unique_suffix_and_ambiguity_is_not_guessed():
     main = _node(1, "Main", role="master", bssid_5g="00:00:00:00:01:01")
     parent = _node(2, "Parent", bssid_5g="02:00:00:00:01:01")
