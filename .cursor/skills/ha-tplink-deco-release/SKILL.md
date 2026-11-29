@@ -5,8 +5,8 @@ description: Manage releases for the rjullien/ha-deco Home Assistant HACS fork �
 
 # Pointer — canonical skill is in `skills/`
 
-**Read and follow the full runbook:** [skills/ha-tplink-deco-release/SKILL.md](../../skills/ha-tplink-deco-release/SKILL.md)
+**Read and follow the full runbook:** [skills/ha-tplink-deco-release/SKILL.md](../../../skills/ha-tplink-deco-release/SKILL.md)
 
-Also see [AGENTS.md](../../AGENTS.md) for repo-wide agent instructions.
+Also see [AGENTS.md](../../../AGENTS.md) for repo-wide agent instructions.
 
 Do not improvise release steps — load the canonical skill file above and execute it completely.
