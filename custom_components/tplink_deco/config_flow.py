@@ -1,11 +1,11 @@
 """Adds config flow for TP-Link Deco."""
 
-import asyncio
 import logging
 import re
 from typing import Any
 from urllib.parse import urlsplit
 
+import aiohttp
 from homeassistant import config_entries
 from homeassistant.components.device_tracker.const import CONF_CONSIDER_HOME
 from homeassistant.components.device_tracker.const import CONF_SCAN_INTERVAL
@@ -15,14 +15,12 @@ from homeassistant.const import CONF_PASSWORD
 from homeassistant.const import CONF_USERNAME
 from homeassistant.core import HomeAssistant
 from homeassistant.core import callback
-from homeassistant.exceptions import ConfigEntryAuthFailed
-from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers import selector
 from homeassistant.requirements import RequirementsNotFound
 from homeassistant.requirements import async_process_requirements
 import voluptuous as vol
 
-from .__init__ import async_create_and_refresh_coordinators
+from .__init__ import create_api
 from .const import CONF_CLIENT_POSTFIX
 from .const import CONF_CLIENT_PREFIX
 from .const import CONF_DECO_POSTFIX
@@ -46,10 +44,6 @@ from .const import CONF_TIMEOUT_SECONDS
 from .const import CONF_VERIFY_SSL
 from .const import CONF_WIFI_OPTIMIZATION_EMAIL
 from .const import CONF_WIFI_OPTIMIZATION_FINGERPRINT
-from .const import COORDINATOR_CLIENTS_KEY
-from .const import COORDINATOR_DECOS_KEY
-from .const import COORDINATOR_MOBILE_KEY
-from .const import COORDINATOR_WIRELESS_KEY
 from .const import DEFAULT_CONSIDER_HOME
 from .const import DEFAULT_DECO_POSTFIX
 from .const import DEFAULT_ENABLE_NEW_CLIENT_TRACKERS
@@ -67,13 +61,19 @@ from .const import DOMAIN
 from .const import MIN_SYSLOG_INTERVAL
 from .const import SYSLOG_PROTOCOL_TCP
 from .const import SYSLOG_PROTOCOL_UDP
+from .exceptions import EmptyDataException
+from .exceptions import ForbiddenException
+from .exceptions import LoginForbiddenException
+from .exceptions import LoginInvalidException
 from .exceptions import TimeoutException
+from .exceptions import UnexpectedApiException
 from .system_log import SystemLogLevel
 from .wifi_optimization import TMP_REQUIREMENT
 from .wifi_optimization import read_ssh_fingerprint
 
 _LOGGER: logging.Logger = logging.getLogger(__name__)
-SCAN_INTERVAL_OPTIONS = [10, 30, 60, 120]
+
+SCAN_INTERVAL_OPTIONS = [10, 30, 60, 120, 180, 240, 300]
 SCAN_INTERVAL_SELECTOR_OPTIONS = [str(value) for value in SCAN_INTERVAL_OPTIONS]
 RENEW_WIFI_FINGERPRINT = "renew_wifi_fingerprint"
 CONNECTION_SETTINGS = (
@@ -84,7 +84,7 @@ CONNECTION_SETTINGS = (
 )
 
 
-def _get_scan_interval(data: dict[str:Any]) -> str:
+def _get_scan_interval(data: dict[str, Any]) -> str:
     scan_interval = data.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL)
     try:
         scan_interval = int(scan_interval)
@@ -97,7 +97,7 @@ def _get_scan_interval(data: dict[str:Any]) -> str:
     return str(scan_interval)
 
 
-def _normalize_intervals(data: dict[str:Any]) -> None:
+def _normalize_intervals(data: dict[str, Any]) -> None:
     if CONF_SCAN_INTERVAL in data:
         data[CONF_SCAN_INTERVAL] = int(data[CONF_SCAN_INTERVAL])
     if CONF_DEVICE_LIST_INTERVAL in data:
@@ -121,7 +121,7 @@ def _get_auth_schema(data: dict[str:Any]):
     }
 
 
-def _get_schema(data: dict[str:Any], *, wifi_options: bool = False):
+def _get_schema(data: dict[str, Any], *, wifi_options: bool = False):
     if data is None:
         data = {}
     schema = _get_auth_schema(data)
@@ -292,7 +292,7 @@ def _validate_syslog(data: dict[str:Any]) -> dict[str, str]:
 
 
 # We need to make sure the optional keys are set so that they get updated in update_listener async_update_entry() call
-def _ensure_user_input_optionals(data: dict[str:Any]) -> None:
+def _ensure_user_input_optionals(data: dict[str, Any]) -> None:
     for key in [
         CONF_CLIENT_PREFIX,
         CONF_CLIENT_POSTFIX,
@@ -304,31 +304,35 @@ def _ensure_user_input_optionals(data: dict[str:Any]) -> None:
             data[key] = ""
 
 
-async def _async_test_credentials(hass: HomeAssistant, data: dict[str:Any]):
-    """Return true if credentials is valid."""
+async def _async_test_credentials(hass: HomeAssistant, data: dict[str, Any]):
+    """Return a dict of form errors, empty if the credentials are valid."""
+    api = create_api(hass, data)
     try:
-        coordinators = await async_create_and_refresh_coordinators(
-            hass,
-            data,
-        )
-        await asyncio.gather(
-            coordinators[COORDINATOR_DECOS_KEY].async_shutdown(),
-            coordinators[COORDINATOR_CLIENTS_KEY].async_shutdown(),
-            coordinators[COORDINATOR_MOBILE_KEY].async_shutdown(),
-            coordinators[COORDINATOR_WIRELESS_KEY].async_shutdown(),
-        )
+        # Exercise both endpoints the integration polls.
+        await api.async_list_devices()
+        await api.async_list_clients()
         return {}
     except TimeoutException:
         return {"base": "timeout_connect"}
-    except ConfigEntryAuthFailed as err:
+    except (LoginForbiddenException, LoginInvalidException, ForbiddenException) as err:
         _LOGGER.error("Error authenticating credentials: %s", err)
         return {"base": "invalid_auth"}
-    except ConfigEntryNotReady as err:
-        _LOGGER.error("Error connection to host: %s", err)
+    except (EmptyDataException, UnexpectedApiException) as err:
+        # The host answered but not like a Deco admin API would (wrong
+        # device, reverse proxy error page, ...): surface it as a host
+        # problem instead of a generic "unknown" error.
+        _LOGGER.error("Unexpected response from host: %s", err)
+        return {"base": "invalid_host"}
+    except aiohttp.ClientError as err:
+        _LOGGER.error("Error connecting to host: %s", err)
         return {"base": "invalid_host"}
     except Exception as err:
-        _LOGGER.error("Error testing credentials: %s", err)
+        _LOGGER.exception("Error testing credentials: %s", err)
         return {"base": "unknown"}
+    finally:
+        # Release the test admin session so it does not pile up in the
+        # Deco's limited session table.
+        await api.async_logout()
 
 
 class TplinkDecoFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
@@ -403,7 +407,8 @@ class TplinkDecoOptionsFlowHandler(config_entries.OptionsFlow):
     """Config flow options handler for tplink_deco."""
 
     def __init__(self, config_entry: ConfigEntry):
-        """Initialize HACS options flow."""
+        """Initialize tplink_deco options flow."""
+        self._entry = config_entry
         self.data = dict(config_entry.data)
         self._original_data = dict(self.data)
         self._pending_fingerprint: str | None = None
@@ -440,7 +445,7 @@ class TplinkDecoOptionsFlowHandler(config_entries.OptionsFlow):
             ),
         )
 
-    async def async_step_init(self, user_input: dict[str:Any] = None):
+    async def async_step_init(self, user_input: dict[str, Any] = None):
         """Handle a flow initialized by the user."""
         errors = {}
 

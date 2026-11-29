@@ -367,7 +367,7 @@ class TplinkDecoSyslogForwarder:
                 new,
                 self._hostname,
                 dt_util.now(),
-                previous=fetched[max(0, start - TAIL_LINES) : start],
+                previous=fetched[:start],
                 restamp_old=self._restamp_old,
             )
             for offset in range(0, len(messages), MAX_LINES_PER_BATCH):

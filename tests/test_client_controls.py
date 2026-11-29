@@ -10,10 +10,15 @@ from homeassistant.exceptions import ServiceValidationError
 from homeassistant.exceptions import Unauthorized
 import pytest
 
+import custom_components.tplink_deco as integration
 from custom_components.tplink_deco import client_controls
+from custom_components.tplink_deco.api import TplinkDecoApi
 from custom_components.tplink_deco.const import CONF_EXPERIMENTAL_CLIENT_BLOCK_CONTROLS
+from custom_components.tplink_deco.const import CONF_EXPERIMENTAL_CLIENT_RENAME_CONTROLS
 from custom_components.tplink_deco.const import COORDINATOR_CLIENTS_KEY
 from custom_components.tplink_deco.const import COORDINATOR_DECOS_KEY
+from custom_components.tplink_deco.const import COORDINATOR_MOBILE_KEY
+from custom_components.tplink_deco.const import COORDINATOR_WIRELESS_KEY
 from custom_components.tplink_deco.const import DOMAIN
 from custom_components.tplink_deco.const import SERVICE_SET_CLIENT_BLOCKED
 from custom_components.tplink_deco.exceptions import UnsupportedFirmwareException
@@ -46,6 +51,62 @@ async def test_controls_are_opt_in_and_skip_unsupported_firmware(setup):
     with patch.object(client_controls, "async_dispatcher_send"):
         assert await client_controls.async_setup_client_block_controls(*setup) is None
     read.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_setup_entry_with_client_controls_disabled_sends_no_control_requests(
+    monkeypatch,
+):
+    async def refresh():
+        return None
+
+    def close_background_task(_hass, task, *, name):
+        task.close()
+
+    api = TplinkDecoApi(
+        MagicMock(), "http://192.0.2.1", "admin", "test", verify_ssl=False
+    )
+    api._async_post = AsyncMock()
+    data = {
+        COORDINATOR_DECOS_KEY: SimpleNamespace(api=api, async_refresh=refresh),
+        COORDINATOR_CLIENTS_KEY: SimpleNamespace(async_refresh=refresh),
+        COORDINATOR_MOBILE_KEY: SimpleNamespace(async_refresh=refresh),
+        COORDINATOR_WIRELESS_KEY: SimpleNamespace(async_refresh=refresh),
+    }
+    monkeypatch.setattr(
+        integration, "async_create_config_data", AsyncMock(return_value=data)
+    )
+    monkeypatch.setattr(
+        integration, "async_setup_syslog_forwarder", AsyncMock(return_value=None)
+    )
+    monkeypatch.setattr(integration, "_async_register_services", MagicMock())
+    hass = SimpleNamespace(
+        data={},
+        config_entries=SimpleNamespace(async_forward_entry_setups=AsyncMock()),
+    )
+    entry = SimpleNamespace(
+        entry_id="entry",
+        data={
+            CONF_EXPERIMENTAL_CLIENT_BLOCK_CONTROLS: False,
+            CONF_EXPERIMENTAL_CLIENT_RENAME_CONTROLS: False,
+        },
+        async_create_background_task=close_background_task,
+        async_on_unload=MagicMock(),
+        add_update_listener=MagicMock(return_value=MagicMock()),
+    )
+
+    assert await integration.async_setup_entry(hass, entry)
+
+    forms = [
+        call.kwargs.get("params", {}).get("form")
+        for call in api._async_post.await_args_list
+    ]
+    assert "black_list" not in forms
+    assert not any(
+        call.kwargs.get("params", {}).get("form") == "client_list"
+        and call.kwargs.get("data", {}).get("operation") == "write"
+        for call in api._async_post.await_args_list
+    )
 
 
 @pytest.mark.asyncio

@@ -17,10 +17,15 @@ from homeassistant.core import HomeAssistant
 from homeassistant.core import callback
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.dispatcher import async_dispatcher_send
+from homeassistant.helpers.issue_registry import IssueSeverity
+from homeassistant.helpers.issue_registry import async_create_issue
+from homeassistant.helpers.issue_registry import async_delete_issue
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
+from homeassistant.helpers.update_coordinator import UpdateFailed
 from homeassistant.util import dt as dt_util
 
 from .api import TplinkDecoApi
+from .api import _RAW_RESPONSE_SECRET_KEYS
 from .api import normalize_name
 from .const import DOMAIN
 from .const import SIGNAL_CLIENT_ADDED
@@ -32,6 +37,8 @@ from .exceptions import TransientConnectionException
 
 _LOGGER: logging.Logger = logging.getLogger(__name__)
 GLOBAL_FALLBACK_PROBE_INTERVAL_SECONDS = 300
+SUSPICIOUS_CLIENT_LIST_RETRY_WINDOW = timedelta(minutes=30)
+SUSPICIOUS_CLIENT_LIST_ISSUE_ID = "suspicious_client_list"
 CLIENT_BACKOFF_INITIAL_SECONDS = 30
 CLIENT_BACKOFF_MAX_SECONDS = 300
 
@@ -43,6 +50,7 @@ class CoordinatorHealth:
     last_successful_update: datetime | None = None
     response_time_ms: int | None = None
     timeout_count: int = 0
+    suspect_client_list_count: int = 0
     consecutive_failures: int = 0
     last_error: str = "0"
 
@@ -78,8 +86,117 @@ def coerce_float(value):
         return None
 
 
-def bytes_to_bits(bytes_count):
-    numeric_value = coerce_float(bytes_count)
+def coerce_int(value: Any) -> int | None:
+    """Coerce integer values returned as strings by Deco firmware."""
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def _is_scalar(value: Any) -> bool:
+    return value is None or isinstance(value, (str, int, float, bool))
+
+
+def _extra_fields(
+    data: dict[str, Any],
+    handled_fields: frozenset[str],
+    *,
+    scalar_lists: bool = False,
+) -> dict[str, Any]:
+    """Return unhandled scalar API values suitable for entity attributes."""
+    return {
+        key: value
+        for key, value in data.items()
+        if isinstance(key, str)
+        and key not in handled_fields
+        and key.casefold() not in _RAW_RESPONSE_SECRET_KEYS
+        and (
+            _is_scalar(value)
+            or (
+                scalar_lists
+                and isinstance(value, list)
+                and all(_is_scalar(item) for item in value)
+            )
+        )
+    }
+
+
+_DECO_HANDLED_FIELDS = frozenset(
+    {
+        "mac",
+        "hardware_ver",
+        "software_ver",
+        "device_model",
+        "custom_nickname",
+        "nickname",
+        "device_ip",
+        "group_status",
+        "inet_status",
+        "role",
+        "connection_type",
+        "bssid_2g",
+        "bssid_5g",
+        "bssid_sta_2g",
+        "bssid_sta_5g",
+        "signal_level",
+        "backhual_speed",
+        "backhual_max_speed",
+        "signal_strength",
+        "inet_error_msg",
+        "previous",
+        "parent_device_id",
+        "device_id",
+        "easymesh_role",
+        "rx_rate_list",
+        "tx_rate_list",
+        "wired_port_list",
+    }
+)
+
+_CLIENT_HANDLED_FIELDS = frozenset(
+    {
+        "mac",
+        "name",
+        "ip",
+        "online",
+        "connection_type",
+        "interface",
+        "down_speed",
+        "up_speed",
+        "client_type",
+        "wire_type",
+        "client_mesh",
+    }
+)
+
+
+def _summarize_wired_ports(port_list: Any) -> dict[str, dict[str, int | None]]:
+    """Summarize the repeated client entries in a Deco wired-port list."""
+    ports: dict[str, dict[str, int | None]] = {}
+    if not isinstance(port_list, list):
+        return ports
+
+    for client in port_list:
+        if not isinstance(client, dict) or client.get("port") is None:
+            continue
+        port = str(client["port"])
+        speed = coerce_int(client.get("port_speed"))
+        summary = ports.setdefault(port, {"speed": speed, "clients": 0})
+        if summary["speed"] is None:
+            summary["speed"] = speed
+        elif speed is not None:
+            summary["speed"] = min(summary["speed"], speed)
+        summary["clients"] = int(summary["clients"]) + 1
+
+    return ports
+
+
+def kilobits_to_kilobytes(kilobits_count):
+    """Convert kilobits to kilobytes (the Deco API reports speeds in kbit/s)."""
+    numeric_value = coerce_float(kilobits_count)
     return numeric_value / 8 if numeric_value is not None else None
 
 
@@ -128,6 +245,22 @@ class TpLinkDeco:
         self.backhaul_bssid_band5 = None
         self.signal_band2_4 = None
         self.signal_band5 = None
+        self.signal_band6 = None
+        self.signal_strength_band2_4 = None
+        self.signal_strength_band5 = None
+        self.signal_strength_band6 = None
+        self.internet_status_message = None
+        self.parent_mac = None
+        self.parent_device_id = None
+        self.device_id = None
+        self.easymesh_role = None
+        self.rx_rate_band2_4 = None
+        self.rx_rate_band5 = None
+        self.tx_rate_band2_4 = None
+        self.tx_rate_band5 = None
+        self.wired_ports: dict[str, dict[str, int | None]] = {}
+        self.wired_port_speed_min = None
+        self.extra: dict[str, Any] = {}
         self.backhaul_speed = None
         self.backhaul_max_speed = None
         self.cpu_usage = None
@@ -168,9 +301,39 @@ class TpLinkDeco:
         self.bssid_band5 = data.get("bssid_5g")
         self.backhaul_bssid_band2_4 = data.get("bssid_sta_2g")
         self.backhaul_bssid_band5 = data.get("bssid_sta_5g")
-        signal_level = data.get("signal_level", {})
+        signal_level = data.get("signal_level")
+        if not isinstance(signal_level, dict):
+            signal_level = {}
         self.signal_band2_4 = signal_level.get("band2_4")
         self.signal_band5 = signal_level.get("band5")
+        self.signal_band6 = signal_level.get("band6")
+        signal_strength = data.get("signal_strength")
+        if not isinstance(signal_strength, dict):
+            signal_strength = {}
+        self.signal_strength_band2_4 = coerce_int(signal_strength.get("band2_4"))
+        self.signal_strength_band5 = coerce_int(signal_strength.get("band5"))
+        self.signal_strength_band6 = coerce_int(signal_strength.get("band6"))
+        self.internet_status_message = data.get("inet_error_msg")
+        self.parent_mac = data.get("previous") or None
+        self.easymesh_role = data.get("easymesh_role")
+        rx_rates = data.get("rx_rate_list")
+        if not isinstance(rx_rates, dict):
+            rx_rates = {}
+        tx_rates = data.get("tx_rate_list")
+        if not isinstance(tx_rates, dict):
+            tx_rates = {}
+        self.rx_rate_band2_4 = rx_rates.get("band2_4")
+        self.rx_rate_band5 = rx_rates.get("band5")
+        self.tx_rate_band2_4 = tx_rates.get("band2_4")
+        self.tx_rate_band5 = tx_rates.get("band5")
+        self.wired_ports = _summarize_wired_ports(data.get("wired_port_list"))
+        speeds = [
+            port["speed"]
+            for port in self.wired_ports.values()
+            if isinstance(port["speed"], int) and not isinstance(port["speed"], bool)
+        ]
+        self.wired_port_speed_min = min(speeds) if speeds else None
+        self.extra = _extra_fields(data, _DECO_HANDLED_FIELDS, scalar_lists=True)
         self.backhaul_speed = data.get("backhual_speed")
         self.backhaul_max_speed = data.get("backhual_max_speed")
 
@@ -257,28 +420,39 @@ class TpLinkDecoClient:
         self.name = None
         self.ip_address = None
         self.online = False
+        self.restored_state_available: bool | None = None
         self.connection_type = None
         self.interface = None
+        self.client_type = None
+        self.wire_type = None
+        self.client_mesh = None
         self.down_kilobytes_per_s = 0
         self.up_kilobytes_per_s = 0
         self.deco_mac = None
         self.last_activity = None
+        self.extra: dict[str, Any] = {}
 
     def update(
         self,
-        data: dict[str:Any],
+        data: dict[str, Any],
         deco_mac: str,
         utc_point_in_time: datetime,
     ) -> None:
         self.deco_mac = deco_mac
-        self.name = normalize_name(data.get("name"))
+        self.name = data.get("name")
         self.ip_address = filter_invalid_ip(data.get("ip"))
-        self.online = data.get("online")
+        # client_list only returns connected clients, so a listed client is
+        # online even if the firmware omits the "online" field.
+        self.online = bool(data.get("online", True))
         self.connection_type = data.get("connection_type")
         self.interface = data.get("interface")
-        self.down_kilobytes_per_s = bytes_to_bits(data.get("down_speed", 0))
-        self.up_kilobytes_per_s = bytes_to_bits(data.get("up_speed", 0))
+        self.client_type = data.get("client_type")
+        self.wire_type = data.get("wire_type")
+        self.client_mesh = data.get("client_mesh")
+        self.down_kilobytes_per_s = kilobits_to_kilobytes(data.get("down_speed", 0))
+        self.up_kilobytes_per_s = kilobits_to_kilobytes(data.get("up_speed", 0))
         self.last_activity = utc_point_in_time
+        self.extra = _extra_fields(data, _CLIENT_HANDLED_FIELDS)
 
 
 class TpLinkDecoData:
@@ -287,7 +461,7 @@ class TpLinkDecoData:
     def __init__(
         self,
         master_deco: TpLinkDeco = None,
-        decos: dict[str:TpLinkDeco] = None,
+        decos: dict[str, TpLinkDeco] = None,
     ) -> None:
         self.master_deco = master_deco
         self.decos = {} if decos is None else decos
@@ -337,6 +511,11 @@ class TplinkDecoUpdateCoordinator(DataUpdateCoordinator):
             data = await self._async_update_data_internal()
         except Exception as err:
             self.health.record_failure(started, err)
+            # DataUpdateCoordinator only notifies listeners on the first
+            # transition to failure. Publish health changes during a sustained
+            # outage as well, without duplicating that first notification.
+            if not self.last_update_success:
+                self.async_update_listeners()
             raise
 
         self.health.record_success(started)
@@ -370,12 +549,19 @@ class TplinkDecoUpdateCoordinator(DataUpdateCoordinator):
 
         performance_started = monotonic()
         _LOGGER.debug("performance request started")
+        # CPU/memory is diagnostic-only data: some firmwares do not expose the
+        # performance endpoint at all, and others fail it while under load.
+        # Losing it must not invalidate the mesh refresh, which the device
+        # trackers and every other entity depend on. Auth failures still
+        # propagate so Home Assistant can start the reauth flow.
+        performance_data = None
         try:
             performance_data = await async_call_and_propagate_config_error(
                 self.api.async_get_performance
             )
-        except TransientConnectionException as err:
-            performance_data = None
+        except ConfigEntryAuthFailed:
+            raise
+        except Exception as err:
             _LOGGER.debug(
                 "performance request failed duration_seconds=%.3f; "
                 "retaining previous values: %s",
@@ -388,7 +574,9 @@ class TplinkDecoUpdateCoordinator(DataUpdateCoordinator):
                 monotonic() - performance_started,
             )
 
-        # Zet globale performance data op de master Deco
+        # Zet globale performance data op de master Deco.
+        # When the performance call failed, result stays empty so the existing
+        # cpu_usage/mem_usage values are left untouched instead of being reset.
         result = performance_data.get("result", {}) if performance_data else {}
         master_deco = self.data.master_deco
         if master_deco is not None:
@@ -463,7 +651,14 @@ class TplinkDecoUpdateCoordinator(DataUpdateCoordinator):
         self.data = TpLinkDecoData(master_deco, decos)
 
         if deco_added:
-            async_dispatcher_send(self.hass, SIGNAL_DECO_ADDED)
+            # Defer the dispatch until after the coordinator has committed
+            # the new data. async_dispatcher_send runs @callback listeners
+            # synchronously, so dispatching here would make them iterate the
+            # *old* coordinator data, and the new deco would never get its
+            # entities (the signal only fires once per discovery).
+            self.hass.loop.call_soon(
+                async_dispatcher_send, self.hass, SIGNAL_DECO_ADDED
+            )
 
     async def async_request_device_refresh(self) -> None:
         """Request an immediate device_list refresh."""
@@ -496,7 +691,7 @@ class TplinkDecoClientUpdateCoordinator(DataUpdateCoordinator):
         deco_update_coordinator: TplinkDecoUpdateCoordinator,
         consider_home_seconds: int,
         update_interval: timedelta = None,
-        data: dict[str:TpLinkDecoClient] = None,
+        data: dict[str, TpLinkDecoClient] = None,
     ) -> None:
         """Initialize."""
         self.api = api
@@ -513,6 +708,9 @@ class TplinkDecoClientUpdateCoordinator(DataUpdateCoordinator):
         )
         # Must happen after super().__init__
         self.data = {} if data is None else data
+        self._suspicious_client_list_issue_id = (
+            f"{SUSPICIOUS_CLIENT_LIST_ISSUE_ID}_{config_entry.entry_id}"
+        )
         self.has_successful_refresh = False
         self._use_global_client_query = False
         self._next_per_node_probe = 0.0
@@ -520,6 +718,9 @@ class TplinkDecoClientUpdateCoordinator(DataUpdateCoordinator):
         self._client_backoff_seconds = 0.0
         self._last_logged_500_error: str | None = None
         self.health = CoordinatorHealth()
+        self._suspicious_client_list_since: datetime | None = None
+        self._suspicious_baseline: int | None = None
+        self._suspicious_client_list_issue_open = False
 
     @property
     def client_query_mode(self) -> str:
@@ -630,10 +831,7 @@ class TplinkDecoClientUpdateCoordinator(DataUpdateCoordinator):
     async def _async_update_data(self):
         """Update data via api."""
         if self._deco_update_coordinator.paused:
-            _LOGGER.debug("Deo client polling is paused")
-            return self.data
-
-        if len(self._deco_update_coordinator.data.decos) == 0:
+            _LOGGER.debug("Deco client polling is paused")
             return self.data
 
         started = monotonic()
@@ -641,6 +839,11 @@ class TplinkDecoClientUpdateCoordinator(DataUpdateCoordinator):
             data = await self._async_update_data_internal(started)
         except Exception as err:
             self.health.record_failure(started, err)
+            # DataUpdateCoordinator only notifies listeners on the first
+            # transition to failure. Publish health changes during a sustained
+            # outage as well, without duplicating that first notification.
+            if not self.last_update_success:
+                self.async_update_listeners()
             raise
 
         if not self.is_backed_off:
@@ -649,6 +852,11 @@ class TplinkDecoClientUpdateCoordinator(DataUpdateCoordinator):
 
     async def _async_update_data_internal(self, started: float | None = None):
         """Fetch and process client data."""
+        if len(self._deco_update_coordinator.data.decos) == 0:
+            # Return the existing data instead of None: returning None would
+            # replace self.data and crash the next cycle and every sensor
+            # that iterates self.coordinator.data.values().
+            return self.data
         if self.is_backed_off:
             _LOGGER.debug(
                 "Client polling is backed off until %.1f (%ds remaining); preserving previous client states",
@@ -665,6 +873,7 @@ class TplinkDecoClientUpdateCoordinator(DataUpdateCoordinator):
         utc_point_in_time = dt_util.utcnow()
 
         failed_deco_macs = set()
+        per_node_results = False
         should_try_per_node = (
             not self._use_global_client_query
             or monotonic() >= self._next_per_node_probe
@@ -677,6 +886,7 @@ class TplinkDecoClientUpdateCoordinator(DataUpdateCoordinator):
                 failed_deco_macs,
             ) = await self._async_list_clients_per_deco(deco_macs)
             if deco_client_responses:
+                per_node_results = True
                 if self._use_global_client_query:
                     _LOGGER.info(
                         "Per-node client_list recovered; leaving global fallback"
@@ -715,8 +925,104 @@ class TplinkDecoClientUpdateCoordinator(DataUpdateCoordinator):
 
         self._reset_client_backoff()
 
+        if per_node_results:
+            for deco_mac, deco_clients in deco_client_responses:
+                if (
+                    deco_clients is not None
+                    and not deco_clients
+                    and sum(
+                        client.online and client.deco_mac == deco_mac
+                        for client in old_clients.values()
+                    )
+                    >= 3
+                ):
+                    failed_deco_macs.add(deco_mac)
+
+        prev_online = sum(client.online for client in old_clients.values())
+        new_total = sum(
+            len(deco_clients or []) for _deco_mac, deco_clients in deco_client_responses
+        )
+        suspicious_client_list = prev_online >= 10 and new_total < 0.2 * prev_online
+        if self._suspicious_client_list_issue_open:
+            baseline = self._suspicious_baseline or prev_online
+            if new_total >= 0.2 * baseline:
+                async_delete_issue(
+                    self.hass,
+                    DOMAIN,
+                    self._suspicious_client_list_issue_id,
+                )
+                self._suspicious_client_list_issue_open = False
+                self._suspicious_client_list_since = None
+                self._suspicious_baseline = None
+                suspicious_client_list = False
+
+        if suspicious_client_list:
+            self.health.suspect_client_list_count += 1
+            if self._suspicious_client_list_since is None:
+                self._suspicious_client_list_since = utc_point_in_time
+                self._suspicious_baseline = prev_online
+            elif self._suspicious_baseline is None:
+                self._suspicious_baseline = prev_online
+            baseline = self._suspicious_baseline
+
+            if (
+                utc_point_in_time - self._suspicious_client_list_since
+                >= SUSPICIOUS_CLIENT_LIST_RETRY_WINDOW
+            ):
+                _LOGGER.warning(
+                    "Suspicious client list persisted for 30 minutes "
+                    "(%d clients vs %d online before); accepting current list",
+                    new_total,
+                    prev_online,
+                )
+                if not self._suspicious_client_list_issue_open:
+                    async_create_issue(
+                        self.hass,
+                        DOMAIN,
+                        self._suspicious_client_list_issue_id,
+                        is_fixable=False,
+                        severity=IssueSeverity.WARNING,
+                        translation_key=SUSPICIOUS_CLIENT_LIST_ISSUE_ID,
+                    )
+                    self._suspicious_client_list_issue_open = True
+                failed_deco_macs.clear()
+            else:
+                _LOGGER.warning(
+                    "Suspicious client list (%d clients vs %d online before); "
+                    "retrying once",
+                    new_total,
+                    prev_online,
+                )
+                try:
+                    deco_macs, retry_responses = await self._async_list_clients_global()
+                except aiohttp.ClientResponseError as err:
+                    if err.status < 500:
+                        raise
+                    self._apply_client_backoff(err, started)
+                    return self.data
+                retry_client_responses = list(zip(deco_macs, retry_responses))
+                retry_total = sum(
+                    len(deco_clients or [])
+                    for _deco_mac, deco_clients in retry_client_responses
+                )
+                if retry_total < 0.2 * baseline:
+                    raise UpdateFailed(
+                        f"Suspicious client list: {retry_total} clients vs "
+                        f"{baseline} online before"
+                    )
+                deco_client_responses = retry_client_responses
+                failed_deco_macs.clear()
+                self._suspicious_client_list_since = None
+                self._suspicious_baseline = None
+        else:
+            if not self._suspicious_client_list_issue_open:
+                self._suspicious_client_list_since = None
+                self._suspicious_baseline = None
+
         if len(deco_client_responses) > 0:
             for deco_mac, deco_clients in deco_client_responses:
+                if deco_clients is None:
+                    continue  # Skip failed deco queries
                 for deco_client in deco_clients:
                     client_mac = deco_client["mac"]
                     client = old_clients.get(client_mac)
@@ -734,6 +1040,9 @@ class TplinkDecoClientUpdateCoordinator(DataUpdateCoordinator):
             mac = client.mac
             if mac not in clients:
                 clients[mac] = client
+                # Retain last-known presence for clients on Decos that failed
+                # this cycle (transient per-node outage); otherwise apply
+                # consider_home.
                 if client.deco_mac in failed_deco_macs:
                     continue
                 if client.last_activity is None:
@@ -744,7 +1053,10 @@ class TplinkDecoClientUpdateCoordinator(DataUpdateCoordinator):
                     ).total_seconds() < self._consider_home_seconds
 
         if client_added:
-            async_dispatcher_send(self.hass, SIGNAL_CLIENT_ADDED)
+            # See TplinkDecoUpdateCoordinator: defer until data is committed.
+            self.hass.loop.call_soon(
+                async_dispatcher_send, self.hass, SIGNAL_CLIENT_ADDED
+            )
 
         self.has_successful_refresh = True
         return clients

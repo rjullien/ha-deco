@@ -54,6 +54,9 @@ def _client_coordinator() -> TplinkDecoClientUpdateCoordinator:
     coordinator._client_backoff_until = 0.0
     coordinator._client_backoff_seconds = 0.0
     coordinator._last_logged_500_error = None
+    coordinator._suspicious_client_list_since = None
+    coordinator._suspicious_baseline = None
+    coordinator._suspicious_client_list_issue_open = False
     coordinator.health = CoordinatorHealth()
     coordinator.hass = MagicMock()
     return coordinator

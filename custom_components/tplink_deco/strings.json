@@ -196,5 +196,11 @@
       "wifi_fingerprint_dependency_failed": "Home Assistant could not install the Wi-Fi optimization dependency. Check its internet connection and try again.",
       "wifi_fingerprint_not_confirmed": "Confirm the fingerprint to enable Wi-Fi optimization."
     }
+  },
+  "issues": {
+    "suspicious_client_list": {
+      "title": "Deco client list is suspiciously small",
+      "description": "The Deco client list has remained suspiciously small for at least 30 minutes. The current list is being accepted to keep updates running. Check the Deco mesh and network."
+    }
   }
 }

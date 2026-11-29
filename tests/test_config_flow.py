@@ -1,4 +1,6 @@
-"""Regression tests for serializable forms and Deco status intervals."""
+"""Tests for config flow helpers and serializable forms."""
+
+from __future__ import annotations
 
 import json
 from types import SimpleNamespace
@@ -16,6 +18,10 @@ import pytest
 import voluptuous as vol
 
 from custom_components.tplink_deco import config_flow
+from custom_components.tplink_deco.config_flow import SCAN_INTERVAL_OPTIONS
+from custom_components.tplink_deco.config_flow import _ensure_user_input_optionals
+from custom_components.tplink_deco.config_flow import _get_scan_interval
+from custom_components.tplink_deco.config_flow import _normalize_intervals
 from custom_components.tplink_deco.const import CONF_CLIENT_POSTFIX
 from custom_components.tplink_deco.const import CONF_CLIENT_PREFIX
 from custom_components.tplink_deco.const import CONF_DECO_POSTFIX
@@ -24,7 +30,48 @@ from custom_components.tplink_deco.const import CONF_DEVICE_LIST_INTERVAL
 from custom_components.tplink_deco.const import CONF_ENABLE_NEW_CLIENT_TRACKERS
 from custom_components.tplink_deco.const import CONF_SYSLOG_ENABLED
 from custom_components.tplink_deco.const import CONF_SYSLOG_HOST
+from custom_components.tplink_deco.const import DEFAULT_SCAN_INTERVAL
 from custom_components.tplink_deco.const import DOMAIN
+
+
+def test_get_scan_interval_default():
+    assert _get_scan_interval({}) == str(DEFAULT_SCAN_INTERVAL)
+
+
+def test_get_scan_interval_extended_fork_option():
+    assert _get_scan_interval({CONF_SCAN_INTERVAL: 180}) == "180"
+
+
+def test_get_scan_interval_string_value():
+    assert _get_scan_interval({CONF_SCAN_INTERVAL: "120"}) == "120"
+
+
+def test_get_scan_interval_invalid_falls_back_to_default():
+    assert _get_scan_interval({CONF_SCAN_INTERVAL: 999}) == str(DEFAULT_SCAN_INTERVAL)
+    assert _get_scan_interval({CONF_SCAN_INTERVAL: "invalid"}) == str(
+        DEFAULT_SCAN_INTERVAL
+    )
+
+
+def test_normalize_intervals_converts_string_values():
+    data = {CONF_SCAN_INTERVAL: "240", CONF_DEVICE_LIST_INTERVAL: "0"}
+    _normalize_intervals(data)
+    assert data[CONF_SCAN_INTERVAL] == 240
+    assert data[CONF_DEVICE_LIST_INTERVAL] == 0
+
+
+def test_get_scan_interval_accepts_fork_extended_option():
+    assert _get_scan_interval({CONF_SCAN_INTERVAL: 300}) == "300"
+    assert 300 in SCAN_INTERVAL_OPTIONS
+
+
+def test_ensure_user_input_optionals_fills_missing_keys():
+    data: dict = {}
+    _ensure_user_input_optionals(data)
+    assert data[CONF_CLIENT_PREFIX] == ""
+    assert data[CONF_CLIENT_POSTFIX] == ""
+    assert data[CONF_DECO_PREFIX] == ""
+    assert data[CONF_DECO_POSTFIX] == ""
 
 
 def _data(interval=30):
@@ -56,6 +103,34 @@ async def _step(flow, kind, data=None):
     if kind == "user":
         return await flow.async_step_user(data)
     return await flow.async_step_init(data)
+
+
+@pytest.mark.asyncio
+async def test_reauth_preserves_syslog_and_client_name_settings():
+    flow, entry = _flow("user")
+    entry.data.update(
+        {
+            CONF_SYSLOG_ENABLED: True,
+            CONF_SYSLOG_HOST: "10.0.0.5",
+            CONF_CLIENT_PREFIX: "x",
+        }
+    )
+    flow.reauth_entry = entry
+    flow.hass.config_entries.async_reload = AsyncMock()
+    flow.async_abort = MagicMock(return_value={"type": "abort"})
+
+    with patch.object(
+        config_flow, "_async_test_credentials", AsyncMock(return_value={})
+    ):
+        result = await flow.async_step_reauth_confirm(
+            {CONF_USERNAME: "admin", CONF_PASSWORD: "new-password"}
+        )
+
+    saved = flow.hass.config_entries.async_update_entry.call_args.kwargs["data"]
+    assert result == {"type": "abort"}
+    assert saved[CONF_SYSLOG_ENABLED] is True
+    assert saved[CONF_SYSLOG_HOST] == "10.0.0.5"
+    assert saved[CONF_CLIENT_PREFIX] == "x"
 
 
 def _serialize(schema):
@@ -194,6 +269,30 @@ async def test_correcting_invalid_interval_finishes_flow(kind):
 
     assert invalid["type"] == "form"
     assert valid["type"] == "create_entry"
+
+
+@pytest.mark.asyncio
+async def test_options_retests_changed_credentials_after_invalid_interval():
+    flow, _entry = _flow("options")
+    invalid = _data(5) | {CONF_PASSWORD: "new-password"}
+    valid = _data(30) | {CONF_PASSWORD: "new-password"}
+
+    with patch.object(
+        config_flow,
+        "_async_test_credentials",
+        AsyncMock(return_value={"base": "cannot_connect"}),
+    ) as check:
+        first_result = await flow.async_step_init(invalid)
+        check.assert_not_awaited()
+        second_result = await flow.async_step_init(valid)
+
+    assert first_result["errors"] == {
+        CONF_DEVICE_LIST_INTERVAL: "invalid_device_list_interval"
+    }
+    assert second_result["type"] == "form"
+    assert second_result["errors"] == {"base": "cannot_connect"}
+    check.assert_awaited_once()
+    flow.hass.config_entries.async_update_entry.assert_not_called()
 
 
 @pytest.mark.asyncio

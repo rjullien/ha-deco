@@ -84,7 +84,12 @@ async def test_async_post_server_disconnected_keeps_auth(api, mock_session):
     mock_session.post.side_effect = aiohttp.ServerDisconnectedError()
 
     with pytest.raises(TransientConnectionException):
-        await api._async_post("List Devices", f"{api._host}/path", params={}, data="x")
+        await api._async_post(
+            "List Devices",
+            f"{api._host}/cgi-bin/luci/;stok={api._stok}/path",
+            params={},
+            data="x",
+        )
 
     _assert_authenticated(api)
 
@@ -107,6 +112,28 @@ async def test_async_post_payload_error_keeps_auth(api, mock_session):
 
     with pytest.raises(TransientConnectionException):
         await api._async_post("List Devices", f"{api._host}/path", params={}, data="x")
+
+    _assert_authenticated(api)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "method,args",
+    [
+        ("async_get_wireless", ("wlan",)),
+        ("async_get_mobile_data_usage", ()),
+    ],
+)
+async def test_optional_reads_client_connector_error_keeps_auth(
+    api, mock_session, method, args
+):
+    _authenticate(api)
+    api.async_login_if_needed = AsyncMock()
+    api._encode_payload = MagicMock(return_value="payload")
+    mock_session.post.side_effect = _connector_error()
+
+    with pytest.raises(aiohttp.ClientConnectorError):
+        await getattr(api, method)(*args)
 
     _assert_authenticated(api)
 
@@ -338,6 +365,81 @@ async def test_outer_session_401_after_reboot_relogs_in_on_next_call(api, mock_s
 
 
 @pytest.mark.asyncio
+async def test_async_post_session_expired_error_code_clears_auth(api, mock_session):
+    _authenticate(api)
+    mock_session.post.side_effect = [
+        _response({"error_code": -5002}),
+    ]
+
+    with pytest.raises(EmptyDataException):
+        await api._async_post(
+            "List Devices",
+            f"{api._host}/cgi-bin/luci/;stok={api._stok}/path",
+            params={},
+            data="x",
+        )
+
+    assert api._stok is None
+    assert api._cookie is None
+
+
+@pytest.mark.asyncio
+async def test_async_list_devices_session_expired_relogs_in(api, mock_session):
+    _authenticate(api)
+    _setup_device_list_call(api)
+    login_posts = []
+    expired = {"sent": False}
+
+    async def post(url, params=None, **kwargs):
+        if params.get("form") == "login":
+            login_posts.append((url, params))
+            return _response({})
+        if not expired["sent"]:
+            expired["sent"] = True
+            return _response({"error_code": -5002})
+        return _response({"data": "encrypted"})
+
+    async def login():
+        await mock_session.post(
+            f"{api._host}/cgi-bin/luci/;stok=/login",
+            params={"form": "login"},
+            data="payload",
+        )
+        _authenticate(api)
+
+    mock_session.post.side_effect = post
+    api.async_login = AsyncMock(side_effect=login)
+
+    assert await api.async_list_devices() == []
+    assert len(login_posts) == 1
+    _assert_authenticated(api)
+
+
+@pytest.mark.asyncio
+async def test_outer_session_expired_error_code_relogs_in(api, mock_session):
+    stale_response = base64.b64encode(
+        aes_encrypt(
+            b"0123456789abcdef",
+            b"abcdef0123456789",
+            json.dumps({"result": {}, "error_code": -5002}).encode(),
+        )
+    ).decode()
+    state = _setup_outer_recovery(
+        api, mock_session, stale_response=lambda: _outer_response(stale_response)
+    )
+
+    with pytest.raises(aiohttp.ClientConnectorError):
+        await api.async_list_devices()
+    assert api._outer_id == "stale-id"
+
+    result = await api.async_list_devices()
+
+    assert result == []
+    assert state["outer_logins"] == 1
+    assert api._outer_id == "fresh-id"
+
+
+@pytest.mark.asyncio
 async def test_authenticated_top_level_5002_clears_auth(api, mock_session):
     _authenticate(api)
     mock_session.post.return_value = _response({"error_code": -5002})
@@ -413,8 +515,8 @@ async def test_outer_top_level_5002_relogs_in_once(api, mock_session):
 
 
 @pytest.mark.asyncio
-async def test_authenticated_http_500_retains_auth_session(api, mock_session, caplog):
-    """Test that HTTP 500 does not clear authentication in _async_post."""
+async def test_client_list_http_500_keeps_auth_session(api, mock_session, caplog):
+    """Test that HTTP 500 on client_list keeps auth while logging safely."""
     _authenticate(api)
     saved_stok = api._stok
     saved_cookie = api._cookie
@@ -442,9 +544,58 @@ async def test_authenticated_http_500_retains_auth_session(api, mock_session, ca
             data="payload",
         )
 
-    assert api._stok == saved_stok
-    assert api._cookie == saved_cookie
-    assert api._seq is not None
+    _assert_authenticated(api)
     assert "HTTP 500 (Internal Server Error)" in caplog.text
+    assert any(
+        record.levelno == logging.WARNING and "keeping session" in record.message
+        for record in caplog.records
+    )
     assert saved_stok not in caplog.text
+    assert saved_cookie not in caplog.text
     assert ";stok=" not in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_consecutive_client_list_502_do_not_relogin(api, mock_session):
+    _authenticate(api)
+    api._encode_payload = MagicMock(return_value="payload")
+    response = _response({})
+    response.status = 502
+    response.raise_for_status.side_effect = aiohttp.ClientResponseError(
+        request_info=MagicMock(),
+        history=(),
+        status=502,
+        message="Bad Gateway",
+    )
+    mock_session.post.return_value = response
+
+    for deco_mac in ("28-87-BA-B2-8C-58", "28-87-BA-B2-8C-00"):
+        with pytest.raises(aiohttp.ClientResponseError):
+            await api.async_list_clients(deco_mac)
+
+    assert mock_session.post.call_count == 2
+    _assert_authenticated(api)
+
+
+@pytest.mark.asyncio
+async def test_device_list_http_502_clears_auth(api, mock_session):
+    _authenticate(api)
+    response = _response({})
+    response.status = 502
+    response.raise_for_status.side_effect = aiohttp.ClientResponseError(
+        request_info=MagicMock(),
+        history=(),
+        status=502,
+        message="Bad Gateway",
+    )
+    mock_session.post.return_value = response
+
+    with pytest.raises(aiohttp.ClientResponseError):
+        await api._async_post(
+            "List Devices",
+            f"{api._host}/cgi-bin/luci/;stok={api._stok}/admin/device",
+            params={"form": "device_list"},
+            data="payload",
+        )
+
+    assert api._stok is None

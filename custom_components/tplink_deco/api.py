@@ -5,11 +5,11 @@ import hashlib
 import io
 import json
 import logging
-import math
 from pathlib import PurePosixPath
 import re
 import secrets
 import tarfile
+from types import SimpleNamespace
 from typing import Any
 from urllib.parse import quote_plus
 import zlib
@@ -42,11 +42,39 @@ MIN_AES_KEY = 10 ** (AES_KEY_BYTES - 1)
 MAX_AES_KEY = (10**AES_KEY_BYTES) - 1
 
 PKCS1_v1_5_HEADER_BYTES = 11
+TRANSIENT_RETRY_DELAY_SECONDS = 2
 
 SYSTEM_LOG_CONTEXT = "Get System Log"
 
 _LOGGER: logging.Logger = logging.getLogger(__name__)
 LEGACY_ERROR_DECODING_PATTERN = re.compile(r"^<Error Decoding (.*)>$")
+_RAW_RESPONSE_SECRET_KEYS = frozenset(
+    {"stok", "password", "token", "cookie", "ssid", "default_ssid", "psk"}
+)
+
+
+def _redact_raw_response(data: Any) -> Any:
+    if isinstance(data, dict):
+        return {
+            key: (
+                "**REDACTED**"
+                if isinstance(key, str) and key.casefold() in _RAW_RESPONSE_SECRET_KEYS
+                else _redact_raw_response(value)
+            )
+            for key, value in data.items()
+        }
+    if isinstance(data, list):
+        return [_redact_raw_response(value) for value in data]
+    return data
+
+
+def _log_raw(context: str, data: Any) -> None:
+    if _LOGGER.isEnabledFor(logging.DEBUG):
+        _LOGGER.debug(
+            "%s raw response: %s",
+            context,
+            json.dumps(_redact_raw_response(data), ensure_ascii=False),
+        )
 
 
 def _decode_system_log(body: bytes) -> str:
@@ -103,7 +131,9 @@ def normalize_name(name: str):
 
 
 def byte_len(n: int) -> int:
-    return (int(math.log2(n)) + 8) >> 3
+    # Use bit_length instead of math.log2 to avoid float precision errors
+    # on large RSA moduli (log2 can round up near powers of two).
+    return (n.bit_length() + 7) >> 3
 
 
 def decode_name_with_fallback(name: str):
@@ -118,7 +148,7 @@ def decode_name_with_fallback(name: str):
         return normalize_name(name)
 
 
-def rsa_encrypt(n: int, e: int, plaintext: bytes) -> bytes:
+def rsa_encrypt(n: int, e: int, plaintext: bytes) -> str:
     """
     RSA encrypts plaintext. TP-Link breaks the plaintext down into blocks and concatenates the output.
     :param n: The RSA public key's n value
@@ -159,18 +189,18 @@ def aes_encrypt(key: bytes, iv: bytes, plaintext: bytes) -> bytes:
     return ciphertext
 
 
-def aes_decrypt(key: bytes, iv: bytes, plaintext: bytes) -> bytes:
+def aes_decrypt(key: bytes, iv: bytes, ciphertext: bytes) -> bytes:
     """
-    AES-CBC decrypt with PKCS #7 padding.
+    AES-CBC decrypt. PKCS #7 padding is NOT removed here.
     :param key: The AES key
     :param iv: The AES IV
-    :param plaintext: Data to encrypt
-    :return: Ciphertext
+    :param ciphertext: Data to decrypt
+    :return: Padded plaintext
     """
     cipher = Cipher(algorithms.AES(key), modes.CBC(iv))
     decryptor = cipher.decryptor()
-    ciphertext = decryptor.update(plaintext) + decryptor.finalize()
-    return ciphertext
+    plaintext = decryptor.update(ciphertext) + decryptor.finalize()
+    return plaintext
 
 
 def check_data_error_code(context, data):
@@ -198,10 +228,11 @@ class TplinkDecoApi:
         self._username = username
         self._password = password
         self._session = session
-        self._operation_lock = asyncio.Lock()
         self._timeout_error_retries = timeout_error_retries
         self._timeout_seconds = timeout_seconds
-        self._auth_errors = 0
+        # MD5(username+password) is required by the TP-Link Deco protocol for
+        # the request signature. Computed once instead of on every request.
+        self._auth_hash = hashlib.md5(f"{username}{password}".encode()).hexdigest()
 
         self._aes_key = None
         self._aes_key_bytes = None
@@ -231,6 +262,10 @@ class TplinkDecoApi:
         self._outer_rsa_e = None
         self._outer_seq = None
 
+        # Lock to serialize all requests to the Deco management API.
+        # The Deco firmware cannot handle concurrent admin requests reliably.
+        self._request_lock = asyncio.Lock()
+
         if verify_ssl:
             self._ssl_context = None
         else:
@@ -239,8 +274,7 @@ class TplinkDecoApi:
 
     # Return list of deco devices
     async def async_list_devices(self) -> dict:
-        async with self._operation_lock:
-            return await self._async_call_with_retry(self._async_list_devices)
+        return await self._async_call_with_retry(self._async_list_devices)
 
     async def _async_list_devices(self) -> dict:
         await self.async_login_if_needed()
@@ -253,7 +287,8 @@ class TplinkDecoApi:
             params={"form": "device_list"},
             data=self._encode_payload(device_list_payload),
         )
-        data = self._decrypt_data(context, response_json["data"])
+        data = self._decrypt_data(context, response_json.get("data", ""))
+        _log_raw(context, data)
         self._check_authenticated_data_error_code(context, data)
 
         try:
@@ -261,11 +296,10 @@ class TplinkDecoApi:
             _LOGGER.debug("List devices device_count=%d", len(device_list))
 
             for device in device_list:
-                custom_nickname = device.get("custom_nickname")
-                if custom_nickname is not None:
-                    device["custom_nickname"] = decode_name_with_fallback(
-                        custom_nickname
-                    )
+                for name_key in ("custom_nickname", "default_ssid"):
+                    name = device.get(name_key)
+                    if name is not None:
+                        device[name_key] = decode_name_with_fallback(name)
 
             return device_list
         except Exception as err:
@@ -274,12 +308,12 @@ class TplinkDecoApi:
 
     # Reboot decos.
     async def async_reboot_decos(self, deco_macs) -> dict:
-        async with self._operation_lock:
-            return await self._async_call_with_retry(
-                self._async_reboot_decos, deco_macs
-            )
+        """Reboot specified Deco nodes (serialized through the request lock)."""
+        return await self._async_call_with_retry(
+            self._async_reboot_decos_inner, deco_macs
+        )
 
-    async def _async_reboot_decos(self, deco_macs) -> dict:
+    async def _async_reboot_decos_inner(self, deco_macs) -> dict:
         await self.async_login_if_needed()
 
         context = f"Reboot Decos {deco_macs}"
@@ -294,14 +328,14 @@ class TplinkDecoApi:
             data=self._encode_payload(client_payload),
         )
 
-        data = self._decrypt_data(context, response_json["data"])
+        data = self._decrypt_data(context, response_json.get("data", ""))
+        _log_raw(context, data)
         self._check_authenticated_data_error_code(context, data)
         _LOGGER.debug("Rebooted decos %s", deco_macs)
 
     async def async_get_wireless(self, form: str) -> dict:
         """Return wireless configuration for a form."""
-        async with self._operation_lock:
-            return await self._async_call_with_retry(self._async_get_wireless, form)
+        return await self._async_call_with_retry(self._async_get_wireless, form)
 
     async def _async_get_wireless(self, form: str) -> dict:
         """Return wireless configuration without exposing it in logs."""
@@ -321,8 +355,7 @@ class TplinkDecoApi:
 
     # Return performance data (CPU / memory)
     async def async_get_performance(self) -> dict:
-        async with self._operation_lock:
-            return await self._async_call_with_retry(self._async_get_performance)
+        return await self._async_call_with_retry(self._async_get_performance)
 
     async def _async_get_performance(self) -> dict:
         await self.async_login_if_needed()
@@ -337,14 +370,14 @@ class TplinkDecoApi:
             data=self._encode_payload(performance_payload),
         )
 
-        data = self._decrypt_data(context, response_json["data"])
+        data = self._decrypt_data(context, response_json.get("data", ""))
+        _log_raw(context, data)
         self._check_authenticated_data_error_code(context, data)
         return data
 
     async def async_get_mobile_data_usage(self) -> int | None:
         """Return mobile data usage in KiB when supported by the firmware."""
-        async with self._operation_lock:
-            return await self._async_call_with_retry(self._async_get_mobile_data_usage)
+        return await self._async_call_with_retry(self._async_get_mobile_data_usage)
 
     async def _async_get_mobile_data_usage(self) -> int | None:
         """Read only the non-sensitive mobile data usage value."""
@@ -386,8 +419,7 @@ class TplinkDecoApi:
         self, level: SystemLogLevel = SystemLogLevel.ALL
     ) -> str:
         """Return the system log text at level or more severe."""
-        async with self._operation_lock:
-            return await self._async_call_with_retry(self._async_get_system_log, level)
+        return await self._async_call_with_retry(self._async_get_system_log, level)
 
     async def _async_get_system_log(self, level: SystemLogLevel) -> str:
         await self.async_login_if_needed()
@@ -439,9 +471,21 @@ class TplinkDecoApi:
             if err.status in (401, 403):
                 self.clear_auth()
                 raise ForbiddenException(
-                    f"{SYSTEM_LOG_CONTEXT} forbidden: {err}"
-                ) from err
-            raise err
+                    f"{SYSTEM_LOG_CONTEXT} forbidden: status={err.status}"
+                ) from None
+            if err.status >= 500:
+                self.clear_auth()
+                _LOGGER.warning(
+                    "%s server error %s, clearing auth for retry",
+                    SYSTEM_LOG_CONTEXT,
+                    err.status,
+                )
+            raise aiohttp.ClientResponseError(
+                request_info=SimpleNamespace(real_url=""),
+                history=(),
+                status=err.status,
+                message=f"{SYSTEM_LOG_CONTEXT} HTTP status={err.status}",
+            ) from None
         except (aiohttp.ClientPayloadError, aiohttp.ServerDisconnectedError) as err:
             raise TransientConnectionException(
                 f"{SYSTEM_LOG_CONTEXT} transient connection error: {err}"
@@ -460,12 +504,11 @@ class TplinkDecoApi:
     async def async_list_clients(
         self, deco_mac="default", timeout_error_retries: int | None = None
     ) -> dict:
-        async with self._operation_lock:
-            return await self._async_call_with_retry(
-                self._async_list_clients,
-                deco_mac,
-                timeout_error_retries=timeout_error_retries,
-            )
+        return await self._async_call_with_retry(
+            self._async_list_clients,
+            deco_mac,
+            timeout_error_retries=timeout_error_retries,
+        )
 
     async def _async_list_clients(self, deco_mac) -> dict:
         await self.async_login_if_needed()
@@ -479,7 +522,8 @@ class TplinkDecoApi:
             data=self._encode_payload(client_payload),
         )
 
-        data = self._decrypt_data(context, response_json["data"])
+        data = self._decrypt_data(context, response_json.get("data", ""))
+        _log_raw(context, data)
         self._check_authenticated_data_error_code(context, data)
 
         try:
@@ -499,7 +543,7 @@ class TplinkDecoApi:
         self, mac: str, blocked: bool, name: str = "ha-deco test client"
     ) -> bool:
         """Set and verify one block list entry; return whether it changed."""
-        async with self._operation_lock:
+        async with self._request_lock:
             await self.async_login_if_needed()
             if self._outer_id is not None:
                 raise UnsupportedFirmwareException(
@@ -537,7 +581,7 @@ class TplinkDecoApi:
 
     async def async_get_blocked_clients(self) -> dict[str, str | None]:
         """Read the local block list without modifying it."""
-        async with self._operation_lock:
+        async with self._request_lock:
             await self.async_login_if_needed()
             if self._outer_id is not None:
                 raise UnsupportedFirmwareException(
@@ -577,7 +621,7 @@ class TplinkDecoApi:
 
     async def async_rename_client(self, mac: str, name: str) -> bool:
         """Rename one connected client and verify both its name and type."""
-        async with self._operation_lock:
+        async with self._request_lock:
             await self.async_login_if_needed()
             if self._outer_id is not None:
                 raise UnsupportedFirmwareException(
@@ -664,11 +708,13 @@ class TplinkDecoApi:
 
     def _generate_aes_key_and_iv(self):
         # TPLink requires key and IV to be a 16 digit number (no leading 0s)
-        self._aes_key = secrets.randbelow(MAX_AES_KEY - MIN_AES_KEY) + MIN_AES_KEY
-        self._aes_iv = secrets.randbelow(MAX_AES_KEY - MIN_AES_KEY) + MIN_AES_KEY
+        self._aes_key = secrets.randbelow(MAX_AES_KEY - MIN_AES_KEY + 1) + MIN_AES_KEY
+        self._aes_iv = secrets.randbelow(MAX_AES_KEY - MIN_AES_KEY + 1) + MIN_AES_KEY
         self._aes_key_bytes = str(self._aes_key).encode("utf-8")
         self._aes_iv_bytes = str(self._aes_iv).encode("utf-8")
-        _LOGGER.debug("Generated login encryption values")
+        # Never log the actual key/IV: anyone with access to debug logs could
+        # decrypt the session traffic (which includes the admin password).
+        _LOGGER.debug("Generated new AES session key and IV")
 
     # Fetch password RSA keys
     async def _async_fetch_keys(self):
@@ -787,19 +833,21 @@ class TplinkDecoApi:
                 )
             ) from err
 
-        data = self._decrypt_data(context, response_json["data"])
+        data = self._decrypt_data(context, response_json.get("data", ""))
         error_code = data.get("error_code")
         result = data.get("result")
         if error_code != 0:
             if error_code == -5002:
                 self.clear_auth()
-                attempts = result.get("attemptsAllowed", "unknown")
+                attempts = (result or {}).get("attemptsAllowed", "unknown")
                 raise LoginInvalidException(attempts)
             raise UnexpectedApiException(f"Login error data={data}")
         check_data_error_code(context, data)
 
         try:
             self._stok = result["stok"]
+            # The stok is the admin session token: never log its value.
+            _LOGGER.debug("Login successful, received stok")
         except Exception as err:
             _LOGGER.error("%s parse response error=%s", context, err)
             raise UnexpectedApiException from err
@@ -808,10 +856,6 @@ class TplinkDecoApi:
             raise UnexpectedApiException(
                 "Login response did not have a Set-Cookie header"
             )
-
-        # Login success
-        self._auth_errors = 0
-        _LOGGER.debug("Login successful")
 
     async def _async_login_outer_session(self):
         """Log in through the legacy encrypted local-web session."""
@@ -962,7 +1006,7 @@ class TplinkDecoApi:
         self,
         context: str,
         url: str,
-        params: dict[str:Any],
+        params: dict[str, Any],
         data: Any,
     ) -> dict:
         authenticated_request = self._outer_id is not None or (
@@ -1025,7 +1069,9 @@ class TplinkDecoApi:
                     match = re.search(r"(sysauth=[a-f0-9]+)", cookie_header)
                     if match:
                         self._cookie = match.group(1)
-                        _LOGGER.debug("Received new session cookie")
+                        # The sysauth cookie is a session credential: never
+                        # log its value.
+                        _LOGGER.debug("Received new sysauth session cookie")
                         break
 
                 # Soms antwoordt de server met de verkeerde content-type
@@ -1058,20 +1104,15 @@ class TplinkDecoApi:
                         ) from err
                 else:
                     response_json = await response.json(content_type=None)
-                if "error_code" in response_json:
-                    error_code = response_json.get("error_code")
-                    if error_code == -5002 and authenticated_request:
-                        self.clear_auth()
-                        raise EmptyDataException(
-                            f"{context} session expired, error_code={error_code}"
-                        )
-                    if error_code != 0 and error_code != "":
-                        _LOGGER.debug(
-                            "%s error_code=%s",
-                            context,
-                            error_code,
-                        )
-                        raise UnexpectedApiException(f"{context} error: {error_code}")
+                if not isinstance(response_json, dict):
+                    raise EmptyDataException(f"{context} response is not a JSON object")
+                error_code = response_json.get("error_code")
+                if error_code == -5002 and authenticated_request:
+                    self.clear_auth()
+                    raise EmptyDataException(
+                        f"{context} session expired, error_code={error_code}"
+                    )
+                check_data_error_code(context, response_json)
 
                 if self._outer_id is not None:
                     return {"data": response_json}
@@ -1093,19 +1134,37 @@ class TplinkDecoApi:
                 )
             else:
                 _LOGGER.error(
-                    "%s client response error: %s",
+                    "%s client response error: HTTP %s (%s)",
                     context,
-                    err,
+                    err.status,
+                    err.message,
                 )
             if err.status == 401:
                 self.clear_auth()
                 raise err
             if err.status == 403:
                 self.clear_auth()
-                message = f"{context} Forbidden error: {err}"
+                message = (
+                    f"{context} Forbidden error: HTTP {err.status} ({err.message})"
+                )
                 raise ForbiddenException(message) from err
+            if err.status >= 500 and is_client_list:
+                # Satellite 502: the master failed to relay, the session is still valid.
+                _LOGGER.warning(
+                    "%s server error %s, keeping session", context, err.status
+                )
+                raise err
+            if err.status >= 500:
+                # Server error (502 Bad Gateway, etc.) — clear auth and retry
+                self.clear_auth()
+                _LOGGER.warning(
+                    "%s server error %s, clearing auth for retry",
+                    context,
+                    err.status,
+                )
             raise err
         except (aiohttp.ClientPayloadError, aiohttp.ServerDisconnectedError) as err:
+            # Keep session: a dropped connection does not invalidate it (fork anti-churn).
             _LOGGER.debug(
                 "%s transient connection error: %s",
                 context,
@@ -1115,9 +1174,11 @@ class TplinkDecoApi:
                 f"{context} transient connection error: {err}"
             ) from err
         except aiohttp.ClientConnectorError as err:
-            # A 401/403 on the next call still clears invalid auth.
-            _LOGGER.error(
-                "%s connection error: %s",
+            # Do NOT clear auth here — a transient network error does not mean
+            # the session is invalid. Clearing auth causes a re-login which creates
+            # a new session on the Deco, leading to session table exhaustion.
+            _LOGGER.warning(
+                "%s connection error (keeping session): %s",
                 context,
                 err,
             )
@@ -1141,15 +1202,13 @@ class TplinkDecoApi:
 
     def _encode_sign(self, data_len: int):
         if self._seq is None:
-            self.clear_auth()
-            message = "_seq is None"
+            # Session not initialized — need to login first
+            message = "_seq is None, login required"
             raise EmptyDataException(message)
         seq_with_data_len = self._seq + data_len
-        auth_hash = (
-            hashlib.md5(f"{self._username}{self._password}".encode()).digest().hex()
-        )
         sign_text = (
-            f"k={self._aes_key}&i={self._aes_iv}&h={auth_hash}&s={seq_with_data_len}"
+            f"k={self._aes_key}&i={self._aes_iv}"
+            f"&h={self._auth_hash}&s={seq_with_data_len}"
         )
         sign = rsa_encrypt(self._sign_rsa_n, self._sign_rsa_e, sign_text.encode())
         return sign
@@ -1168,11 +1227,19 @@ class TplinkDecoApi:
         self._seq = None
         self._stok = None
         self._cookie = None
+        # Also clear the cached RSA keys. If the Deco rebooted and rotated
+        # its keys, re-using stale keys would make every re-login fail until
+        # Home Assistant is restarted. Fetching them again is one cheap
+        # request during login.
+        self._password_rsa_n = None
+        self._password_rsa_e = None
+        self._sign_rsa_n = None
+        self._sign_rsa_e = None
         self._clear_outer_auth()
 
     async def async_logout(self) -> None:
         """Best-effort logout that always clears local authentication state."""
-        async with self._operation_lock:
+        async with self._request_lock:
             if self._stok is None or self._cookie is None:
                 self.clear_auth()
                 return
@@ -1203,7 +1270,10 @@ class TplinkDecoApi:
         if isinstance(data, dict):
             return data
         if data == "":
-            self.clear_auth()
+            # Do NOT clear auth here — an empty response typically means the Deco
+            # is temporarily overloaded, not that the session is invalid.
+            # Clearing auth would trigger a re-login, creating a new session and
+            # potentially exhausting the Deco's limited session table.
             message = f"{context} data is empty"
             raise EmptyDataException(message)
 
@@ -1212,16 +1282,29 @@ class TplinkDecoApi:
             data_decrypted = aes_decrypt(
                 self._aes_key_bytes, self._aes_iv_bytes, data_decoded
             )
-            # Remove the PKCS #7 padding
-            num_padding_bytes = int(data_decrypted[-1])
-            data_decrypted = data_decrypted[:-num_padding_bytes].decode()
-            data_json = json.loads(data_decrypted)
+            # Remove the PKCS #7 padding with a validating unpadder instead
+            # of blindly slicing on the last byte (which silently corrupts
+            # the payload on malformed/truncated responses).
+            unpadder = padding.PKCS7(algorithms.AES.block_size).unpadder()
+            data_unpadded = unpadder.update(data_decrypted) + unpadder.finalize()
+            data_json = json.loads(data_unpadded.decode())
             return data_json
         except Exception as err:
             _LOGGER.error("%s decode data error=%s", context, err)
             raise err
 
     async def _async_call_with_retry(
+        self, func, *args, timeout_error_retries: int | None = None
+    ):
+        """Call API function with retry logic and request serialization."""
+        async with self._request_lock:
+            return await self._async_call_with_retry_inner(
+                func,
+                *args,
+                timeout_error_retries=timeout_error_retries,
+            )
+
+    async def _async_call_with_retry_inner(
         self, func, *args, timeout_error_retries: int | None = None
     ):
         relogin_retried = False
@@ -1241,6 +1324,12 @@ class TplinkDecoApi:
                     # Reached max relogin retries
                     raise err
                 relogin_retried = True
+                # Now clear auth and re-login for the retry attempt.
+                # We don't clear auth on the first occurrence (in _decrypt_data
+                # or connection error handlers) to avoid churning sessions on
+                # transient errors. But if we reach here, it may be a real
+                # session expiration, so we force a re-login for the 2nd try.
+                self.clear_auth()
                 _LOGGER.debug(
                     "Re-login and retry potential expired auth error: %s",
                     err,
@@ -1266,3 +1355,4 @@ class TplinkDecoApi:
                     max_transport_retries,
                     err,
                 )
+                await asyncio.sleep(TRANSIENT_RETRY_DELAY_SECONDS)

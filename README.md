@@ -1,9 +1,9 @@
 # TP-Link Deco
 
-[![GitHub Release](https://img.shields.io/github/v/release/dkwolf1/ha-deco?style=for-the-badge)](https://github.com/dkwolf1/ha-deco/releases)
-[![GitHub Activity](https://img.shields.io/github/commit-activity/y/dkwolf1/ha-deco?style=for-the-badge)](https://github.com/dkwolf1/ha-deco/commits/main)
+[![GitHub Release](https://img.shields.io/github/v/release/rjullien/ha-deco?style=for-the-badge)](https://github.com/rjullien/ha-deco/releases)
+[![GitHub Activity](https://img.shields.io/github/commit-activity/y/rjullien/ha-deco?style=for-the-badge)](https://github.com/rjullien/ha-deco/commits/main)
 [![Wiki](https://img.shields.io/badge/docs-wiki-blue?style=for-the-badge)](https://github.com/dkwolf1/ha-deco/wiki)
-[![License](https://img.shields.io/github/license/dkwolf1/ha-deco?style=for-the-badge)](LICENSE)
+[![License](https://img.shields.io/github/license/rjullien/ha-deco?style=for-the-badge)](LICENSE)
 
 [![pre-commit](https://img.shields.io/badge/pre--commit-enabled-brightgreen?style=for-the-badge)](https://github.com/pre-commit/pre-commit)
 [![Black](https://img.shields.io/badge/code%20style-black-000000.svg?style=for-the-badge)](https://github.com/psf/black)
@@ -16,13 +16,13 @@
 
 ## 🚀 Overview
 
-Independently maintained by [Dennis (@dkwolf1)](https://github.com/dkwolf1).
-
 This integration provides local polling control and diagnostics for TP-Link Deco systems within Home Assistant.
 
 For installation, configuration, troubleshooting, diagnostics, and firmware notes, see the [TP-Link Deco Wiki](https://github.com/dkwolf1/ha-deco/wiki).
 
 **Switching from `amosyuen/ha-tplink-deco`?** If Marketplace shows **TP-Link Deco is in use**, cancel the uninstall prompt. To keep your existing Deco configuration, devices, and entity IDs, stay on the original installation for now. See the [migration guide](https://github.com/dkwolf1/ha-deco/wiki/Installation#switching-from-the-original-repository) for details.
+
+This fork, [rjullien/ha-deco](https://github.com/rjullien/ha-deco), replaces [rjullien/ha-tplink-deco](https://github.com/rjullien/ha-tplink-deco).
 
 For a dashboard view of your mesh, see the optional [TP-Link Deco Lovelace card (ha-tplink-card)](https://github.com/dkwolf1/ha-tplink-card). It shows mesh topology, connected clients, throughput, Wi-Fi status, and API diagnostics. Install the card separately after configuring the integration.
 
@@ -51,7 +51,7 @@ See the [syslog setup and troubleshooting guide](https://github.com/dkwolf1/ha-d
 - CPU usage (raw + smoothed)
 - Memory usage (raw + smoothed)
 - Backhaul and network diagnostics
-- Monthly mobile data usage on supported 5G Deco firmware
+- Monthly mobile data usage on supported 4G/5G Deco firmware
 - Coordinator health (last successful update, response time, timeouts, query mode,
   and last error)
 
@@ -81,6 +81,12 @@ Two types of sensors are available:
 - dashboards
 - automations
 - trend analysis
+
+> **Note:** CPU and memory come from the Deco `performance` endpoint, which some
+> firmwares do not expose or fail to answer under load. This is treated as
+> diagnostic-only data: if the call fails, presence detection and the rest of the
+> mesh keep refreshing normally, and the last known CPU/memory values are kept
+> instead of being reset to zero.
 
 ---
 
@@ -146,11 +152,6 @@ startup-only mode can mitigate this firmware behavior.
 
 ### WiFi network status
 
-Read-only binary sensors show whether the main, guest and IoT WiFi networks are
-enabled. Only networks exposed by the Deco firmware are created. The main WiFi
-sensor is disabled by default because most models do not allow that network to
-be switched off.
-
 Network names (SSIDs) are not exposed by default. Enable **Show WiFi network
 names on the WiFi status sensors** in the integration options to add them as
 attributes. A sensor shows a single `ssid` attribute when all bands use the same
@@ -206,6 +207,258 @@ Switching a network off disconnects its clients. A separate Deco IoT SSID does
 not by itself isolate devices from the main LAN. You can disable each switch
 entity separately or turn off the experimental Wi-Fi option to remove the
 optional Wi-Fi controls without affecting regular polling.
+
+## 📝 Changelog
+
+> **Fork status:** Aligned with upstream [dkwolf1/ha-deco](https://github.com/dkwolf1/ha-deco) **v4.2.0** (commit `9eda64c`, 2026-11-29). This fork replaces [rjullien/ha-tplink-deco](https://github.com/rjullien/ha-tplink-deco).
+>
+> **Versioning:** `X.Y.Z.N` — `X.Y.Z` = upstream base, `N` = fork revision (e.g. `3.10.5.0` = upstream 3.10.5, fork rev 0).
+>
+> **HACS depuis v3.14.x :** `3.10.2.x` est numériquement inférieur à `3.14.1` — HACS ne proposera pas la mise à jour automatiquement. Utiliser **Redownload** / **Reinstall** sur le dépôt `rjullien/ha-deco`.
+
+### v4.2.0.0
+
+- Sync with `dkwolf1/ha-deco` v4.2.0: added on-demand Wi-Fi scanning and optimization, Guest and IoT switches, wireless channel sensors, and syslog `restamp_old`; experimental Wi-Fi controls remain off by default.
+- Preserved fork safeguards A1–A7, B1–B4, C1–C5, D1–D12, E1–E6, and the fork health sensors. D12 formatting retains the full fetched prefix.
+
+---
+
+### v4.1.3.0
+
+- Sync with dkwolf1/ha-deco v4.1.3, including Deco uplink resolution: Deco trackers' `deco_device` and `deco_mac` now identify the actual uplink instead of the master.
+- Added the `enable_new_client_trackers` option and experimental client block/rename controls; all new client options are off by default.
+- Added upstream backhaul/throughput sensor changes, services, text platform, translations, and brand icons.
+- Merge notes: kept fork session/auth/retry behavior and `_request_lock` serialization; preserved presence retention, extended polling, health sensor keys, and D12 syslog header context. Client control writes are never retried.
+
+---
+
+### v3.15.2.2
+
+- Keep the Deco session when `client_list` returns HTTP 5xx: a satellite 502 means the master failed to relay, not that the session expired. Avoids useless re-logins on the master (incident 2026-11-22). Other 5xx, 401/403, -5002 and empty responses still re-login. Fork safeguard A4 updated.
+
+### v3.15.2.1
+
+Fork fixes to the upstream v3.15.2 code:
+
+- Preserve optional syslog and client-name settings during reauthentication.
+- Re-test changed credentials after an options validation error is corrected.
+- Retain Deco header metadata on syslog continuation lines after long log segments.
+
+### v3.15.2.0
+
+- Align with upstream v3.15.2: nickname fallback to the Deco MAC (#651); orderly coordinator shutdown and logout (#656); downloadable system logs, including compressed logs (#650, #673); optional syslog forwarding, disabled by default (#666); polling-switch unique-ID migration (#655); and config-flow fixes (#658, #669, #670).
+
+#### Merge notes
+
+- Keep fork request serialization for logout and system-log requests with `_request_lock`; retain the fork `_async_post` implementation and retry wrapper.
+- Preserve multi-entry-safe fork services and remove them only after the last entry unloads; keep the upstream `download_system_log` service registered once.
+- Migrate both the upstream global polling-switch ID and the fork's `<entry_id>_polling` ID to the entry-scoped ID without changing the entity ID.
+- Preserve extended fork polling intervals (180/240/300 seconds) and the fork's API exception handling.
+
+---
+
+### v3.14.2.0
+
+- Align with upstream v3.14.2, including wireless status sensors, optional SSID attributes, mobile data support, runtime Deco entities, and background initial client refresh.
+- Load: +1 request per wireless update interval to the master (wlan read; 300 s retry deferral on failure); mobile data is polled only on 4G/5G masters.
+- Preserve fork safeguards for session retention, request serialization and retries, presence restoration, health sensors, and secret-safe logging and diagnostics.
+
+---
+
+### v3.12.2.0
+
+- Align with upstream v3.12.2, including independent Deco status polling (#616), restored disconnected clients (#619), authenticated session recovery (#620), HTTP 500 client-poll backoff (#624), and zero throughput for disconnected clients (#629).
+- Preserve fork safeguards for transient-session retention, presence recovery, serialized requests, extended polling, diagnostics, and credential-safe logging.
+
+---
+
+### v3.11.0.4
+
+- Retry diagnostic sensor creation when values arrive in later Deco updates, without creating duplicate entities.
+- Exclude case-insensitive `stok`, `password`, `token`, and `cookie` fields from generic tracker attributes (#31).
+
+---
+
+### v3.11.0.3
+
+- Expose Deco signal strength, Wi-Fi rates, EasyMesh/device metadata, summarized wired ports, and scalar API fields on Deco/client trackers; add diagnostic sensors for signal strength, internet status, and minimum wired-port speed (#29).
+
+---
+
+### v3.11.0.2
+
+- DEBUG logging of the decrypted raw `device_list` / `client_list` / `performance` / reboot responses (identifiers kept, `stok`/`password`/`token`/`cookie` masked; login/auth responses never logged). Enable with `logger: custom_components.tplink_deco: debug`. No extra API call (#29)
+
+---
+
+### v3.11.0.1
+
+- Retry a suspiciously small Deco client list once without clearing or replacing the current session; preserve the previous client state if the retry remains suspicious.
+- Treat an empty per-node client list as a failed read when at least three previously online clients belong to that Deco.
+- Expose the suspicious client-list counter in coordinator health, diagnostics, and a health sensor.
+- After 30 consecutive minutes of suspicious client lists, accept the current list and create a repair issue; keep it open until the client count recovers to 20% of the original baseline. The first poll has no baseline and is accepted.
+- Load: at most one extra client-list request per suspicious cycle before the 30-minute cap; normal cycles add zero requests.
+
+---
+
+### v3.11.0.0
+
+- Sync upstream v3.11.0: optional client device linking to network devices (#605), backhaul BSSIDs (#595), client tracker devices named after the client (#600)
+- Sync upstream: our own PR amosyuen#598 merged — session kept on `ServerDisconnectedError`/`ClientConnectorError` + stale outer-session recovery after Deco reboot
+- Merge notes: kept fork anti-churn comments in `api.py` (same behaviour upstream), combined fork migration guard with upstream config-entry version 7 (`link_client_devices`), dependabot bumps (ruff 0.17.0, black 26.10.1, release-drafter 7.10.0)
+- New fork safeguard A7: authenticated `-5002` (session expired mid-use) → `clear_auth` + `EmptyDataException`, one re-login via existing retry — closes the gap dkwolf1 flagged on #598; upstream PR to follow
+
+---
+
+### v3.10.5.1
+
+- Fix: recover a stale legacy outer session (Deco S7) after a Deco reboot — an empty or undecodable encrypted response now clears auth so the existing retry logs in once and recovers, instead of failing every poll (follow-up to upstream amosyuen/ha-tplink-deco#598)
+- Add `tests/test_api_transport_errors.py` covering the reboot recovery paths (empty body, undecodable body, HTTP 401)
+
+---
+
+### v3.10.5.0
+
+- Sync upstream v3.10.3: legacy encrypted local-web (outer) session fallback for Deco S7 — used only after the LuCI keys endpoint returns HTTP 401 (#589)
+- Sync upstream v3.10.4: retry transient API responses (`ClientPayloadError`, `ServerDisconnectedError`) via `TransientConnectionException` without dropping client state (#590)
+- Sync upstream v3.10.5: fix client counts and restore-state compatibility (#597)
+- 2 s backoff before retrying a dropped connection (`ClientPayloadError`/`ServerDisconnectedError`), so a struggling Deco is not hit again immediately; session is kept (no re-login).
+- Merge upstream CI/deps: ruff 0.16.10, flake8 7.4.1, release-drafter 7.9.0
+- Merge notes: fork keeps `kilobits_to_kilobytes` (now hardened with upstream `coerce_float`), keep-session policy on `ClientConnectorError` (no re-login churn), RSA-key clearing + `async_logout` (now also clears the outer session), `EmptyDataException`/`check_data_error_code` on every response (outer-session responses included), and the resilient `performance` endpoint
+- Keep fork improvements: request serialization, session anti-churn and logout, extended polling (180/240/300s), security audit, health publish on consecutive failures, config-flow device+client validation
+
+---
+
+### v3.10.2.1
+
+- Sync upstream v3.10.1: migrate deprecated `via_device` → `via_device_id` for HA 2026.9 warnings / 2027.8 removal (#579)
+- Sync upstream v3.10.2: recover per-node client mapping after transient failures — a single-node timeout/5xx no longer forces permanent global fallback; periodic probe restores accurate client-to-Deco mapping (#582)
+- Keep fork presence caching / `consider_home` for clients whose Deco answered; retain last-known status for clients on Decos that failed this cycle
+- Keep fork improvements: request serialization, session anti-churn and logout, extended polling (180/240/300s), security audit, resilient `performance` endpoint, health publish on consecutive failures, config-flow device+client validation
+
+---
+
+### v3.10.0.0
+
+- Sync upstream v3.10.0: redacted config-entry diagnostics and coordinator health sensors (#548, #575)
+- Start client polling in the background and persist the global fallback after per-node timeouts or 5xx responses (#556, #560, #563)
+- Initialize numerical client-count sensors after the first successful refresh and reliably discover client trackers (#554, #566, #567, #569)
+- Merge upstream CI/deps through `1046923`: setup-python 7.0.0, release-drafter 7.7.0, ruff 0.16.5, pre-commit 4.6.2
+- Fix: a failing CPU/memory (`performance`) endpoint no longer invalidates the whole Deco refresh — the mesh keeps updating and previous CPU/memory values are retained instead of being reset. Authentication errors still trigger the reauth flow
+- Keep fork improvements: request serialization, session anti-churn and logout, extended polling, security audit, resilient entity discovery
+
+---
+
+### v3.9.2.0
+
+- Sync upstream v3.9.2: sensor setup when master Deco is unavailable (#540)
+- Merge upstream CI/deps: ruff 0.15.21, actions/dependabot bumps
+- Keep fork improvements: request serialization, session churn fix, 5xx fallback, security audit, coordinator-listener sensor discovery
+
+---
+
+### v3.9.1.1
+
+- Add pytest suite (55 tests, ~70 % coverage on api/config_flow/coordinator)
+- Release skill: doc rules + emplacement standard `skills/`
+- README: liens HACS pointent vers `rjullien/ha-tplink-deco`
+
+---
+
+### v3.9.1.0
+
+- Sync upstream v3.9.1: fix `EmptyDataException` on HA 2026.7 when router 307-redirects http→https (#539, aiohttp 3.14 cookie drop)
+- Sync upstream #531: config flow polling interval as dropdown selector (keeps fork intervals 180/240/300s)
+- Sync upstream CI/deps: actions/checkout v7, setup-python v6.3.0, release-drafter v7.5.1, ruff 0.15.20
+- Keep fork improvements: request serialization, session churn fix, 5xx fallback, security audit
+- Adopt 4-part versioning (`upstream.fork`) — replaces fork-only numbering from v3.14.x
+
+---
+
+### v3.14.1
+
+- CI: fix workflow permissions for labeler + release-drafter
+
+---
+
+### v3.14.0
+
+- Sync upstream: fallback to global client_list on 5xx per-node errors (#527)
+- Add `normalize_name()` to strip legacy `<Error Decoding ...>` patterns (#531)
+- Fix HA 2026.5+ deprecated import (`device_tracker.config_entry` → `device_tracker`)
+- Keep fork improvements: sequential requests + per-node error handling
+
+---
+
+### v3.13.1
+
+- Sync with upstream (v3.8.1 → v3.13.1)
+- Cherry-pick upstream #526: decode_name_with_fallback guard + validate
+- Keep extended polling intervals [10, 30, 60, 120, 180, 240, 300]
+
+---
+
+### v3.13.0
+
+- Deep security/performance/bug audit
+- Shutdown coordinators before logout
+- Clearer config flow error messages
+
+---
+
+### v3.12.0
+
+- Fix session churn: prevent session re-creation on every poll
+- Add request serialization (API lock)
+- Clear auth on 5xx errors (502 Bad Gateway)
+
+---
+
+### v3.11.0
+
+- Fix 8 preexisting upstream bugs found during code audit
+- Resilient performance endpoint
+- Logout under lock
+
+---
+
+### v3.10.0
+
+- Fix presence flickering on node failure
+- Sensor crash guard
+- Add 180/240/300s polling interval options
+
+---
+
+### v3.9.0
+
+- Config flow and HA compatibility fixes
+- Fix config flow validation
+- Fix Deco name decoding
+
+---
+
+### v3.8.0
+
+- Fix client naming by adding `ui_device_name` attribute
+
+---
+
+### v3.7.4
+
+- Added CPU usage sensors (raw and smoothed)
+- Added memory usage sensors (raw and smoothed)
+- Added configurable polling interval (10 / 30 / 60 / 120 seconds)
+- Added select entity for runtime polling control
+
+---
+
+### v3.7.3
+
+- Fix for Home Assistant 2026.4 compatibility
+- Added diagnostic entities (backhaul speed, max speed)
+- Added polling control services and switch
+- Improved API stability
 
 ### Client blocking and unblocking
 
@@ -335,7 +588,40 @@ warning and stops forwarding until it's reloaded.
 - Guest WiFi
 - IoT WiFi
 
-## Device Tracking and Topology
+Read-only binary sensors show whether the main, guest and IoT WiFi networks are
+enabled. Only networks exposed by the Deco firmware are created. The main WiFi
+sensor is disabled by default because most models do not allow that network to
+be switched off.
+
+Network names (SSIDs) are not exposed by default. Enable **Show WiFi network
+names on the WiFi status sensors** in the integration options to add them as
+attributes. A sensor shows a single `ssid` attribute when all bands use the same
+name, or one attribute per band (for example `ssid_band2_4` and `ssid_band5_1`)
+when the names differ. The attribute is omitted when no name is reported.
+Passwords are never exposed or logged.
+
+Wireless status uses the configured integration polling interval and does not
+delay integration setup when the optional endpoint is slow or unavailable.
+Changing WiFi settings is not supported because the local write API is not
+reliable across Deco models and firmware versions.
+
+## 📦 Installation
+
+### HACS (this fork)
+
+Add custom repository: **`rjullien/ha-deco`** (category: Integration).
+
+[![Open your Home Assistant instance and open a repository inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=rjullien&repository=ha-deco&category=integration)
+
+> This fork replaces `rjullien/ha-tplink-deco` and follows `dkwolf1/ha-deco`.
+
+### Manual
+
+1. Copy `custom_components/tplink_deco` to your Home Assistant config folder
+2. Restart Home Assistant
+3. Add the integration via UI
+
+# TP-Link Deco
 
 The integration uses the local Deco web API for node and client tracking,
 throughput, diagnostics, runtime polling controls and optional firmware-specific
@@ -448,11 +734,14 @@ to disk. No configuration changes are required.
 
 ## Installation
 
-### Marketplace / HACS
+### HACS (this fork)
 
-Use the button below to add `dkwolf1/ha-deco` as a custom integration repository in Marketplace or HACS, then install it and restart Home Assistant. This repository is not yet in the default catalog.
+Add custom repository: **`rjullien/ha-deco`** (category: Integration).
 
-[![Open your Home Assistant instance and open a repository inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=dkwolf1&repository=ha-deco&category=integration)
+[![Open your Home Assistant instance and open a repository inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=rjullien&repository=ha-deco&category=integration)
+
+> This fork replaces `rjullien/ha-tplink-deco` and follows `dkwolf1/ha-deco`.
+> [![Open your Home Assistant instance and open a repository inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=rjullien&repository=ha-deco&category=integration)
 
 ### Manual
 
@@ -614,6 +903,26 @@ message: "device_tracker.amos_phone_wifi connected to main 5G through Guest Room
 The Deco S7 firmware listed above uses a legacy encrypted local-web session over
 HTTP. The integration detects and handles this authentication and request format,
 including numeric values returned as strings by the legacy API.
+
+## Upstream contributions
+
+Fork fixes were proposed to amosyuen/ha-tplink-deco until v3.15.3; since then, dkwolf1 maintains [dkwolf1/ha-deco](https://github.com/dkwolf1/ha-deco), and new proposals target it. The existing rules remain: one problem per PR, at most one new PR per week and only after earlier ones got an answer. New proposals use this fork, [rjullien/ha-deco](https://github.com/rjullien/ha-deco), based on dkwolf1/ha-deco `main`; the PR text stays in `upstream-prs/`. Compare links use `https://github.com/dkwolf1/ha-deco/compare/main...rjullien:ha-deco:<branch>`. The Devin token cannot open PRs upstream: the owner opens them from the compare link. The weekly Devin check updates the Status column.
+
+| PR                                                                                                                    | Branch                                                                                                                                                                            | Text                                                                                        | Status                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| --------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Keep session on transient transport errors (no `clear_auth()` on `ServerDisconnectedError` / `ClientConnectorError`)  | [upstream/keep-session-on-transport-errors](https://github.com/amosyuen/ha-tplink-deco/compare/main...rjullien:ha-tplink-deco:upstream/keep-session-on-transport-errors?expand=1) | [keep-session-on-transport-errors.md](upstream-prs/keep-session-on-transport-errors.md)     | **Merged** upstream in v3.11.0 (squash `94efbb9`), after maintainer-requested outer-session fix + 3 tests + live master/satellite reboot tests. In fork service since v3.10.5.0/v3.10.5.1. Validé — aucun problème en prod depuis 2026-10-12 (revérifié 2026-11-14)                                                                                                                                                                                                                                                                                                                                                         |
+| Recover on `-5002` session expiry mid-use (authenticated `-5002` → `clear_auth` + `EmptyDataException`, one re-login) | [upstream/stale-session-5002](https://github.com/amosyuen/ha-tplink-deco/compare/main...rjullien:ha-tplink-deco:upstream/stale-session-5002?expand=1)                             | [stale-session-5002.md](upstream-prs/stale-session-5002.md)                                 | In service in the fork since v3.11.0.0 (safeguard A7). Validé — aucun problème en prod depuis 2026-10-14 (revérifié 2026-11-14). **Merged** upstream as [amosyuen#620](https://github.com/amosyuen/ha-tplink-deco/pull/620) in v3.12.1 (commit `e7eac69`, co-authored by rjullien). Follow-up 2026-10-31 on [#606](https://github.com/amosyuen/ha-tplink-deco/pull/606): dkwolf1 asked for a live `-5002` excerpt; none observed in prod, so nothing further to test for now. Debug logging enabled on prod (`logger.set_level`, until next restart) to capture one if it occurs                                            |
+| Reboot service fails when a device does not have exactly one identifier                                               | [upstream/reboot-device-identifiers](https://github.com/amosyuen/ha-tplink-deco/compare/main...rjullien:ha-tplink-deco:upstream/reboot-device-identifiers?expand=1)               | [reboot-device-identifiers.md](upstream-prs/reboot-device-identifiers.md)                   | **Merged** upstream as [amosyuen#632](https://github.com/amosyuen/ha-tplink-deco/pull/632) on 2026-10-31, released in [v3.12.4](https://github.com/amosyuen/ha-tplink-deco/releases/tag/v3.12.4); in the fork since v3.14.2.0 (copied to prod 2026-11-07, running since the HA restart of 2026-11-13)                                                                                                                                                                                                                                                                                                                       |
+| `snake_case_to_title_space(None)` when a Deco has no nickname                                                         | [fix/deco-without-nickname](https://github.com/amosyuen/ha-tplink-deco/compare/main...rjullien:ha-tplink-deco:fix/deco-without-nickname?expand=1)                                 | [deco-without-nickname.md](upstream-prs/deco-without-nickname.md)                           | **Merged** upstream as [amosyuen#651](https://github.com/amosyuen/ha-tplink-deco/pull/651) on 2026-11-08 (commit `af59759`, MAC address as final fallback), released in [v3.15.0](https://github.com/amosyuen/ha-tplink-deco/releases/tag/v3.15.0); in the fork since v3.15.2.0                                                                                                                                                                                                                                                                                                                                             |
+| `sysauth=[a-f0-9]+` cookie regex too strict                                                                           | —                                                                                                                                                                                 | —                                                                                           | Skipped — no field evidence: the only rationale was a hypothetical "firmware could return other chars" from the #521 audit; no upstream issue; the fork runs the upstream regex without problem on XE75 Pro.                                                                                                                                                                                                                                                                                                                                                                                                                |
+| Log out on unload to free the Deco session                                                                            | [fix/logout-on-unload](https://github.com/amosyuen/ha-tplink-deco/compare/main...rjullien:ha-tplink-deco:fix/logout-on-unload?expand=1)                                           | [logout-on-unload.md](upstream-prs/logout-on-unload.md)                                     | Opened as [amosyuen#652](https://github.com/amosyuen/ha-tplink-deco/pull/652); dkwolf1 fixed the unload order and continued it in [amosyuen#656](https://github.com/amosyuen/ha-tplink-deco/pull/656) (**merged** 2026-11-08, commit `6306002`, co-authored by rjullien), released in [v3.15.0](https://github.com/amosyuen/ha-tplink-deco/releases/tag/v3.15.0). Open request from dkwolf1: test reload/unload on a v3.15 build and confirm normal reconnection without shutdown/logout errors; fork v3.15.2.1 running in prod since the HA restart of 2026-11-20; test pending (needs one integration reload, owner's go) |
+| Reauthentication resets name prefixes/postfixes and syslog host                                                       | [fix/reauth-keeps-optional-settings](https://github.com/amosyuen/ha-tplink-deco/compare/main...rjullien:ha-tplink-deco:fix/reauth-keeps-optional-settings?expand=1)               | [reauth-keeps-optional-settings.md](upstream-prs/reauth-keeps-optional-settings.md)         | **Merged** as [amosyuen#677](https://github.com/amosyuen/ha-tplink-deco/pull/677) on 2026-11-15 (commit `c8b597e`), in [v3.15.3-beta.2](https://github.com/amosyuen/ha-tplink-deco/releases/tag/v3.15.3-beta.2). Validated: no problem after 1 day in prod (since 2026-11-20, fork v3.15.2.1, safeguard D10)                                                                                                                                                                                                                                                                                                                |
+| Options flow saves changed credentials untested after a corrected validation error                                    | [fix/options-retest-changed-credentials](https://github.com/amosyuen/ha-tplink-deco/compare/main...rjullien:ha-tplink-deco:fix/options-retest-changed-credentials?expand=1)       | [options-retest-changed-credentials.md](upstream-prs/options-retest-changed-credentials.md) | Not opened — not needed: amosyuen is unmaintained and dkwolf1/ha-deco already compares against the stored entry data. Kept in the fork (safeguard D11).                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| Retain Deco header metadata on syslog continuation lines after long log segments                                      | —                                                                                                                                                                                 | —                                                                                           | Next proposal, for dkwolf1/ha-deco: still to prove with a failing test on its main (`async_forward_new_lines` passes only the last `TAIL_LINES` lines as context).                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+
+Next in queue (one per week, after an answer): the syslog continuation-header fix (fork safeguard D12), re-checked against dkwolf1/ha-deco `main` with a failing test first, and dropped if its code no longer has the bug. The queue is then empty.
+
+Closed as superseded: #520 (session serialization, landed as #563 / #556) and #521 (items 1, 4, 5 fixed upstream; the rest are queued above).
 
 ## Known Issues
 

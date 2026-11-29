@@ -70,9 +70,14 @@ def test_new_deco_is_stored_before_added_signal():
     coordinator = _coordinator(30)
     mac = "AA:BB:CC:DD:EE:FF"
     decos_seen_by_signal = []
+    scheduled_callbacks = []
 
     def capture_decos(_hass, _signal):
         decos_seen_by_signal.append(set(coordinator.data.decos))
+
+    coordinator.hass.loop.call_soon.side_effect = (
+        lambda callback, *args: scheduled_callbacks.append((callback, args))
+    )
 
     with patch(
         "custom_components.tplink_deco.coordinator.async_dispatcher_send",
@@ -88,6 +93,9 @@ def test_new_deco_is_stored_before_added_signal():
                 }
             ]
         )
+
+    for callback, args in scheduled_callbacks:
+        callback(*args)
 
     assert decos_seen_by_signal == [{mac}]
     assert coordinator.data.master_deco is coordinator.data.decos[mac]
