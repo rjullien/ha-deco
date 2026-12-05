@@ -219,6 +219,30 @@ async def test_continuation_at_start_of_poll_follows_header_in_tail(send):
 
 
 @pytest.mark.asyncio
+async def test_continuation_after_long_prefix_follows_header(send, utc):
+    header = "Sat Nov  7 12:19:42 2026 user.err fan[7]: at+qtemp"
+    previous_continuations = [
+        f'+QTEMP:"value-{index}","53"'
+        for index in range(syslog_forwarder.TAIL_LINES + 1)
+    ]
+    new_continuations = ['+QTEMP:"new-a","53"', '+QTEMP:"new-b","0"']
+    api = _api("anchor", header, *previous_continuations)
+    forwarder = _forwarder(api, tail=["anchor"])
+
+    assert await forwarder.async_forward_new_lines() == len(previous_continuations) + 1
+    api.async_get_system_log.return_value = _log(
+        "anchor", header, *previous_continuations, *new_continuations
+    )
+    assert await forwarder.async_forward_new_lines() == len(new_continuations)
+
+    messages = send.await_args_list[-1].args[0]
+    assert all(
+        message.startswith("<11>1 2026-11-07T12:19:42+00:00 192.168.0.1 fan 7 - - ")
+        for message in messages
+    )
+
+
+@pytest.mark.asyncio
 async def test_stored_tail_resumes_after_restart(send):
     api = _api("a", "b", "c")
     store = FakeStore({"level": SystemLogLevel.ALL, "tail": ["a"]})
