@@ -83,10 +83,10 @@ comme un Deco.
 
 ## Checklist d'un sync upstream
 
-1. Ajouter le remote `ha-deco` (`https://github.com/dkwolf1/ha-deco.git`) s'il manque, puis ne récupérer que le tag ciblé : `git fetch ha-deco refs/tags/vX.Y.Z:refs/tags/vX.Y.Z`. Ne pas récupérer tous les tags : des noms peuvent entrer en collision avec les tags historiques d'amosyuen. Merger ce tag sur une branche `devin/<ts>-sync-ha-deco-vX.Y.Z`. Si le contenu est porté à la main / par cherry-pick : terminer par `git merge -s ours vX.Y.Z` pour enregistrer l'ascendance.
+1. Lire cette checklist avant tout sync. Ne jamais synchroniser depuis amosyuen ni enregistrer son ascendance, et ne pas utiliser le remote historique `upstream` ; utiliser le remote `ha-deco` (`https://github.com/dkwolf1/ha-deco.git`). Ne récupérer que le tag ciblé : `git fetch ha-deco refs/tags/vX.Y.Z:refs/tags/vX.Y.Z`. Ne pas récupérer tous les tags : des noms peuvent entrer en collision avec les tags historiques d'amosyuen. Sur une branche `devin/<ts>-sync-ha-deco-vX.Y.Z`, merger réellement ce tag avec un merge commit, par exemple `git merge --no-ff vX.Y.Z`.
 2. Résoudre chaque conflit en relisant les tableaux A–D ; relire aussi le diff des fichiers auto-mergés.
 3. `grep -n "clear_auth()" custom_components/tplink_deco/api.py` : chaque appel doit correspondre à A3/A4/A5/A6/A7 (401/403/5xx hors `client_list`, logout, session expirée, outer invalide). Tout autre appel = régression A. Un `clear_auth()` sur un 5xx de `client_list` = régression A4.
 4. Tous les tests listés ci-dessus doivent exister et passer (`pytest -q`, couverture ≥ 75 %) ; `pre-commit run --all-files`.
 5. Version `X.Y.Z.0`, changelog README (section « Merge notes » : ce qui a été adapté pour garder les garde-fous), bloc fork status, `validate-release.sh`.
-6. Merger la PR en **merge commit** (`gh pr merge --merge`), **jamais squash/rebase** (sinon le tag `ha-deco` n'est plus ancêtre de `main` et le CRM alerte « behind »). Vérifier : `git rev-list --left-right --count vX.Y.Z...origin/main` → `0 <ahead>`.
+6. Merger la PR en **merge commit** (`gh pr merge --merge`), **jamais squash/rebase**, afin de conserver l'historique du vrai merge upstream. Pour ce fork, le `ForkUpstreamMonitor` utilise le mode version : il compare la version du tag/manifest upstream aux trois premières parties de la version du manifest fork (`X.Y.Z.N`), pas l'ascendance Git. Vérifier que ces trois parties correspondent à la version du tag synchronisé.
 7. Un nouveau garde-fou fork ? L'ajouter ici **dans la même PR**, avec son test.

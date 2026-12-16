@@ -25,9 +25,9 @@ Fork maintained by [@rjullien](https://github.com/rjullien), based on
 
 This integration provides local polling control and diagnostics for TP-Link Deco systems within Home Assistant.
 
-For installation, configuration, troubleshooting, diagnostics, and firmware notes, see the [TP-Link Deco Wiki](https://github.com/amosyuen/ha-tplink-deco/wiki).
+For installation, configuration, troubleshooting, diagnostics, and firmware notes, see the [TP-Link Deco Wiki](https://github.com/dkwolf1/ha-deco/wiki).
 
-See the [syslog setup and troubleshooting guide](https://github.com/amosyuen/ha-tplink-deco/wiki/Syslog) for the optional forwarding feature introduced in v3.15.0. Existing installations do not need to enable forwarding or recreate the integration after upgrading.
+See the [syslog setup and troubleshooting guide](https://github.com/dkwolf1/ha-deco/wiki/Syslog) for the optional forwarding feature introduced in v3.15.0. Existing installations do not need to enable forwarding or recreate the integration after upgrading.
 
 ---
 
@@ -536,6 +536,7 @@ Add custom repository: **`rjullien/ha-tplink-deco`** (category: Integration).
 [![Open your Home Assistant instance and open a repository inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=rjullien&repository=ha-tplink-deco&category=integration)
 
 > Do **not** use `amosyuen/ha-tplink-deco` if you want this fork (session lock, HA 2026.7 fix, extended polling).
+> Do not install `dkwolf1/ha-deco` over an existing fork installation; it is the upstream, not `rjullien/ha-tplink-deco`.
 
 ### Manual
 
@@ -1037,6 +1038,7 @@ for manual installation or migration details.
 [![Open your Home Assistant instance and open a repository inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=rjullien&repository=ha-tplink-deco&category=integration)
 
 > Do **not** use `amosyuen/ha-tplink-deco` if you want this fork (session lock, HA 2026.7 fix, extended polling).
+> Do not install `dkwolf1/ha-deco` over an existing fork installation; it is the upstream, not `rjullien/ha-tplink-deco`.
 
 ### Manual
 

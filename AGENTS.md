@@ -1,6 +1,6 @@
 # Agent instructions — fork of dkwolf1/ha-deco
 
-This fork follows [dkwolf1/ha-deco](https://github.com/dkwolf1/ha-deco) and retains historical ancestry from [amosyuen/ha-tplink-deco](https://github.com/amosyuen/ha-tplink-deco), with fork-specific improvements (session lock, extended polling, security audit).
+This fork follows [dkwolf1/ha-deco](https://github.com/dkwolf1/ha-deco). [amosyuen/ha-tplink-deco](https://github.com/amosyuen/ha-tplink-deco) is only the historical origin and is abandoned: do not sync from it or record its ancestry. Fork-specific improvements include the session lock, extended polling, and security audit.
 
 ## Skills (repo root)
 
@@ -22,13 +22,14 @@ bash skills/ha-tplink-deco-release/scripts/validate-release.sh <VERSION>
 
 **Before merging any upstream change:** read [docs/FORK-SAFEGUARDS.md](docs/FORK-SAFEGUARDS.md). It lists every fork-specific behaviour (session anti-churn, request lock, retry backoff, presence retention, resilient `performance` endpoint, health sensors used by the owner's HA) with the file and the test that protects it, plus the sync checklist. Removing one is a regression even if CI is green. Add any new fork safeguard there in the same PR.
 
-## Upstream sync — record git ancestry (day 1)
+## Upstream sync — preserve history, monitor versions
 
-The owner's HA (`ForkUpstreamMonitor`) uses GitHub compare `upstream-tag...main`, which counts commits by **ancestry, not content**. If the upstream tag is not an ancestor of `main`, it keeps alerting "N commit(s) behind" even when all the code is ported. Syncs now target `dkwolf1/ha-deco`; the existing `upstream` remote may still point to the historical amosyuen repository.
+The owner's HA (`ForkUpstreamMonitor`) uses version mode for this fork. `dkwolf1/ha-deco` is in a different GitHub fork network, so cross-repository Compare returns 404. The monitor compares the upstream release tag/manifest version with the first three parts of this fork's manifest version (`X.Y.Z.N`). It does not count ancestry; real merge commits are still required to preserve history.
 
-1. Add remote `ha-deco` for `https://github.com/dkwolf1/ha-deco.git` if absent. Fetch only the tag being synced, e.g. `git fetch ha-deco refs/tags/v4.8.0:refs/tags/v4.8.0`; do not fetch all tags because names can collide with historical amosyuen tags. On the sync branch, run `git merge v4.8.0`. If you ported by cherry-pick or by hand instead, finish with `git merge -s ours v4.8.0` (no file change, records ancestry).
-2. Merge the PR with **Create a merge commit** (`gh pr merge --merge`) or a fast-forward push — **never squash or rebase-merge** a sync PR: it drops the `ha-deco` tag parent.
-3. Done only when `git rev-list --left-right --count v4.8.0...origin/main` prints `0 <ahead>`.
+1. Read [docs/FORK-SAFEGUARDS.md](docs/FORK-SAFEGUARDS.md) before syncing and follow its checklist. Do not use the historical `upstream` (`amosyuen/ha-tplink-deco`) remote; use `ha-deco` for `https://github.com/dkwolf1/ha-deco.git`.
+2. Fetch only the tag being synced, e.g. `git fetch ha-deco refs/tags/v4.8.0:refs/tags/v4.8.0`; do not fetch all tags because names can collide with historical amosyuen tags. On a sync branch, merge the tag with `git merge --no-ff v4.8.0`.
+3. Merge the PR with a merge commit (`gh pr merge --merge`) — never squash or rebase-merge a sync PR.
+4. Confirm the first three parts of the fork manifest version match the upstream release version. This version alignment, not a `git rev-list` ancestry count, is the monitor's completion criterion.
 
 ## Versioning
 
