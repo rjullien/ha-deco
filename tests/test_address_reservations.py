@@ -256,6 +256,7 @@ async def test_remove_reservation_checks_table_and_never_replays(
     ("before", "online", "after", "result", "writes"),
     [
         ([], True, True, True, 1),
+        ([], None, True, True, 1),
         ([{"mac": TEST_MAC, "ip": TEST_IP}], True, True, False, 0),
         ([{"mac": TEST_MAC, "ip": "192.168.68.99"}], True, True, ValueError, 0),
         ([{"mac": "02:00:00:00:00:02", "ip": TEST_IP}], True, True, ValueError, 0),
@@ -274,11 +275,10 @@ async def test_reserve_current_ip_validates_and_reads_back(
         nonlocal written
         assert api._operation_lock.locked()
         if form == "client_list":
-            return {
-                "result": {
-                    "client_list": [{"mac": TEST_MAC, "ip": TEST_IP, "online": online}]
-                }
-            }
+            client = {"mac": TEST_MAC, "ip": TEST_IP}
+            if online is not None:
+                client["online"] = online
+            return {"result": {"client_list": [client]}}
         assert form == "addr_reservation"
         if payload["operation"] == "add":
             assert not written

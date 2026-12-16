@@ -691,7 +691,7 @@ class TplinkDecoApi:
                     if isinstance(client, dict)
                     and normalize_mac(client.get("mac")) == key
                 ]
-                if len(matches) != 1 or matches[0].get("online") is not True:
+                if len(matches) != 1 or matches[0].get("online", True) is not True:
                     raise ReservationPreconditionError("reservation_client_offline")
                 ip = matches[0].get("ip")
                 try:
