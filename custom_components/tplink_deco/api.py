@@ -671,70 +671,79 @@ class TplinkDecoApi:
         if key is None or key == "00:00:00:00:00:00" or int(key[:2], 16) & 1:
             raise ReservationPreconditionError("reservation_client_required")
         async with self._operation_lock:
-            await self._async_check_reservation_mode()
-            table = await self._async_list_address_reservations(strict=True)
-            response = await self._async_client_request(
-                "Read client address",
-                "client_list",
-                {"operation": "read", "params": {"device_mac": "default"}},
-            )
-            result = response.get("result")
-            clients = result.get("client_list") if isinstance(result, dict) else None
-            if not isinstance(clients, list):
-                raise UnexpectedApiException("Deco returned an invalid client list")
-            matches = [
-                client
-                for client in clients
-                if isinstance(client, dict) and normalize_mac(client.get("mac")) == key
-            ]
-            if len(matches) != 1 or matches[0].get("online") is not True:
-                raise ReservationPreconditionError("reservation_client_offline")
-            ip = matches[0].get("ip")
-            try:
-                if not isinstance(ip, str):
-                    raise ValueError
-                address = IPv4Address(ip)
-            except ValueError:
-                raise ReservationPreconditionError(
-                    "reservation_ipv4_required"
-                ) from None
-            if (
-                address.is_unspecified
-                or address.is_loopback
-                or address.is_link_local
-                or address.is_multicast
-                or address.is_reserved
-            ):
-                raise ReservationPreconditionError("reservation_ipv4_required")
+            async with self._request_lock:
+                await self._async_check_reservation_mode()
+                table = await self._async_list_address_reservations(strict=True)
+                response = await self._async_client_request(
+                    "Read client address",
+                    "client_list",
+                    {"operation": "read", "params": {"device_mac": "default"}},
+                )
+                result = response.get("result")
+                clients = (
+                    result.get("client_list") if isinstance(result, dict) else None
+                )
+                if not isinstance(clients, list):
+                    raise UnexpectedApiException("Deco returned an invalid client list")
+                matches = [
+                    client
+                    for client in clients
+                    if isinstance(client, dict)
+                    and normalize_mac(client.get("mac")) == key
+                ]
+                if len(matches) != 1 or matches[0].get("online") is not True:
+                    raise ReservationPreconditionError("reservation_client_offline")
+                ip = matches[0].get("ip")
+                try:
+                    if not isinstance(ip, str):
+                        raise ValueError
+                    address = IPv4Address(ip)
+                except ValueError:
+                    raise ReservationPreconditionError(
+                        "reservation_ipv4_required"
+                    ) from None
+                if (
+                    address.is_unspecified
+                    or address.is_loopback
+                    or address.is_link_local
+                    or address.is_multicast
+                    or address.is_reserved
+                ):
+                    raise ReservationPreconditionError("reservation_ipv4_required")
 
-            existing = [row for row in table["reservations"] if row["mac"] == key]
-            if any(row["ip"] != ip for row in existing):
-                raise ReservationPreconditionError("reservation_existing_client")
-            if any(
-                row["ip"] == ip and row["mac"] != key for row in table["reservations"]
-            ):
-                raise ReservationPreconditionError("reservation_address_taken")
-            if existing:
-                return ip, False, table
-            limit = table["max_count"]
-            if limit is not None and len(table["reservations"]) >= limit:
-                raise ReservationPreconditionError("reservation_table_full")
+                existing = [row for row in table["reservations"] if row["mac"] == key]
+                if any(row["ip"] != ip for row in existing):
+                    raise ReservationPreconditionError("reservation_existing_client")
+                if any(
+                    row["ip"] == ip and row["mac"] != key
+                    for row in table["reservations"]
+                ):
+                    raise ReservationPreconditionError("reservation_address_taken")
+                if existing:
+                    return ip, False, table
+                limit = table["max_count"]
+                if limit is not None and len(table["reservations"]) >= limit:
+                    raise ReservationPreconditionError("reservation_table_full")
 
-            # Do not retry the write: a lost response may follow a successful add.
-            await self._async_client_request(
-                "Add address reservation",
-                "addr_reservation",
-                {
-                    "operation": "add",
-                    "params": {
-                        "reservation_list": [{"mac": key.replace(":", "-"), "ip": ip}]
+                # Do not retry the write: a lost response may follow a successful add.
+                await self._async_client_request(
+                    "Add address reservation",
+                    "addr_reservation",
+                    {
+                        "operation": "add",
+                        "params": {
+                            "reservation_list": [
+                                {"mac": key.replace(":", "-"), "ip": ip}
+                            ]
+                        },
                     },
-                },
-            )
-            table = await self._async_list_address_reservations(strict=True)
-            if {"mac": key, "ip": ip} not in table["reservations"]:
-                raise UnexpectedApiException("Deco did not verify the new reservation")
-            return ip, True, table
+                )
+                table = await self._async_list_address_reservations(strict=True)
+                if {"mac": key, "ip": ip} not in table["reservations"]:
+                    raise UnexpectedApiException(
+                        "Deco did not verify the new reservation"
+                    )
+                return ip, True, table
 
     async def async_remove_address_reservation(
         self, mac: str
@@ -744,26 +753,29 @@ class TplinkDecoApi:
         if key is None or key == "00:00:00:00:00:00" or int(key[:2], 16) & 1:
             raise ReservationPreconditionError("reservation_client_required")
         async with self._operation_lock:
-            await self._async_check_reservation_mode()
-            table = await self._async_list_address_reservations(strict=True)
-            matches = [row for row in table["reservations"] if row["mac"] == key]
-            if not matches:
-                return None, False, table
-            if len(matches) != 1:
-                raise UnexpectedApiException("Deco returned ambiguous reservations")
-            # A lost response may follow a successful removal; never replay the write.
-            await self._async_client_request(
-                "Remove address reservation",
-                "addr_reservation",
-                {
-                    "operation": "remove",
-                    "params": {"reservation_list": [key.replace(":", "-")]},
-                },
-            )
-            table = await self._async_list_address_reservations(strict=True)
-            if any(row["mac"] == key for row in table["reservations"]):
-                raise UnexpectedApiException("Deco did not verify reservation removal")
-            return matches[0]["ip"], True, table
+            async with self._request_lock:
+                await self._async_check_reservation_mode()
+                table = await self._async_list_address_reservations(strict=True)
+                matches = [row for row in table["reservations"] if row["mac"] == key]
+                if not matches:
+                    return None, False, table
+                if len(matches) != 1:
+                    raise UnexpectedApiException("Deco returned ambiguous reservations")
+                # A lost response may follow a successful removal; never replay the write.
+                await self._async_client_request(
+                    "Remove address reservation",
+                    "addr_reservation",
+                    {
+                        "operation": "remove",
+                        "params": {"reservation_list": [key.replace(":", "-")]},
+                    },
+                )
+                table = await self._async_list_address_reservations(strict=True)
+                if any(row["mac"] == key for row in table["reservations"]):
+                    raise UnexpectedApiException(
+                        "Deco did not verify reservation removal"
+                    )
+                return matches[0]["ip"], True, table
 
     async def _async_check_reservation_mode(self) -> None:
         """Only allow writes when the Deco confirms router mode."""
@@ -776,7 +788,8 @@ class TplinkDecoApi:
     async def async_get_operating_mode(self) -> str:
         """Read the mesh operating mode without changing any settings."""
         async with self._operation_lock:
-            return await self._async_get_operating_mode()
+            async with self._request_lock:
+                return await self._async_get_operating_mode()
 
     async def _async_get_operating_mode(self) -> str:
         try:

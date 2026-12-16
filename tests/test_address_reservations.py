@@ -1,5 +1,6 @@
 """Tests for optional DHCP address reservation support."""
 
+import asyncio
 from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -70,6 +71,83 @@ def _api(response: dict) -> TplinkDecoApi:
     api._decrypt_data = MagicMock(return_value=response)
     api._check_authenticated_data_error_code = MagicMock()
     return api
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("method", "responses", "post_count"),
+    [
+        (
+            "async_get_operating_mode",
+            [{"result": {"sysmode": "Router"}}],
+            1,
+        ),
+        (
+            "async_reserve_current_ip",
+            [
+                {"result": {"sysmode": "Router"}},
+                {"result": {"reservation_list": []}},
+                {
+                    "result": {
+                        "client_list": [
+                            {"mac": TEST_MAC, "ip": TEST_IP, "online": True}
+                        ]
+                    }
+                },
+                {"error_code": 0},
+                {"result": {"reservation_list": [{"mac": TEST_MAC, "ip": TEST_IP}]}},
+            ],
+            5,
+        ),
+        (
+            "async_remove_address_reservation",
+            [
+                {"result": {"sysmode": "Router"}},
+                {"result": {"reservation_list": [{"mac": TEST_MAC, "ip": TEST_IP}]}},
+                {"error_code": 0},
+                {"result": {"reservation_list": []}},
+            ],
+            4,
+        ),
+    ],
+)
+async def test_explicit_api_operations_hold_request_lock(method, responses, post_count):
+    api = _api({})
+    api._decrypt_data.side_effect = responses
+
+    async def post(*args, **kwargs):
+        assert api._operation_lock.locked()
+        assert api._request_lock.locked()
+        return {"data": "encrypted"}
+
+    api._async_post.side_effect = post
+    operation = getattr(api, method)
+
+    if method == "async_get_operating_mode":
+        assert await operation() == OPERATING_MODE_ROUTER
+    else:
+        await operation(TEST_MAC)
+
+    assert api._async_post.await_count == post_count
+    assert not api._operation_lock.locked()
+    assert not api._request_lock.locked()
+
+
+@pytest.mark.asyncio
+async def test_operating_mode_waits_for_request_lock():
+    api = _api({"result": {"sysmode": "Router"}})
+    await api._request_lock.acquire()
+    task = asyncio.create_task(api.async_get_operating_mode())
+
+    try:
+        await asyncio.sleep(0)
+        assert api._operation_lock.locked()
+        api._async_post.assert_not_awaited()
+    finally:
+        api._request_lock.release()
+
+    assert await task == OPERATING_MODE_ROUTER
+    api._async_post.assert_awaited_once()
 
 
 def _coordinator(data=None) -> TplinkDecoReservationsUpdateCoordinator:
