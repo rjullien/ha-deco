@@ -1004,7 +1004,11 @@ class TplinkDecoClientUpdateCoordinator(DataUpdateCoordinator):
                     deco_clients is not None
                     and not deco_clients
                     and sum(
-                        client.online and client.deco_mac == deco_mac
+                        client.online
+                        and (
+                            client.deco_mac == deco_mac
+                            or deco_mac in client.ambiguous_deco_macs
+                        )
                         for client in old_clients.values()
                     )
                     >= 3
