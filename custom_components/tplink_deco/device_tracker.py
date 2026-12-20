@@ -96,7 +96,7 @@ async def async_setup_entry(
     data = hass.data[DOMAIN][entry.entry_id]
     coordinator_decos = data[COORDINATOR_DECOS_KEY]
     coordinator_clients = data[COORDINATOR_CLIENTS_KEY]
-    coordinator_reservations = data[COORDINATOR_RESERVATIONS_KEY]
+    coordinator_reservations = data.get(COORDINATOR_RESERVATIONS_KEY)
     client_prefix = entry.data[CONF_CLIENT_PREFIX]
     client_postfix = entry.data[CONF_CLIENT_POSTFIX]
     deco_prefix = entry.data[CONF_DECO_PREFIX]

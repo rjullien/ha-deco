@@ -496,6 +496,7 @@
         "title": "Oppdatering og tilstedeværelse",
         "description": "Fraværsforsinkelsen styrer når en klient regnes som borte.\n\n[Les mer i wikien]({wiki_url})",
         "data": {
+          "enable_network_diagnostics_polling": "Les driftsmodus og DHCP-reservasjoner hvert 5. minutt",
           "scan_interval": "Seconds between updates",
           "device_list_interval": "Seconds between Deco status updates (0 disables automatic updates after startup)",
           "consider_home": "Seconds to wait before marking a device tracker as not home after it is no longer seen.",

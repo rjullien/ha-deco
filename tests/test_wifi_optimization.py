@@ -450,6 +450,24 @@ async def test_automation_limits_scans_and_expires_ticket(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_led_write_serializes_tmp_and_never_replays(monkeypatch):
+    controls = _automation_controls(monkeypatch)
+
+    async def lost_reply(*args):
+        assert controls._runtime.lock.locked()
+        assert await controls.async_read_led() is None
+        with pytest.raises(HomeAssistantError) as exc:
+            await controls.async_write_led("node", Mock())
+        assert exc.value.translation_key == "wifi_optimization_busy"
+        raise TimeoutError
+
+    controls.hass.async_add_executor_job.side_effect = lost_reply
+    with pytest.raises(TimeoutError):
+        await controls.async_write_led("node", Mock())
+    controls.hass.async_add_executor_job.assert_awaited_once()
+
+
+@pytest.mark.asyncio
 async def test_cancelled_scan_keeps_executor_busy(monkeypatch):
     controls = _automation_controls(monkeypatch)
     started = asyncio.Event()

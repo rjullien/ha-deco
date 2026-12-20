@@ -30,6 +30,7 @@ from .api import ReservationPreconditionError
 from .api import normalize_mac
 from .const import ATTR_RESERVED_IP
 from .const import CLIENT_BLOCK_CONTROLS_KEY
+from .const import CONF_ENABLE_NETWORK_DIAGNOSTICS_POLLING
 from .const import CONF_EXPERIMENTAL_DHCP_RESERVATIONS
 from .const import COORDINATOR_CLIENTS_KEY
 from .const import COORDINATOR_DECOS_KEY
@@ -407,9 +408,14 @@ def async_setup_services(hass: HomeAssistant) -> None:
             raise ServiceValidationError(
                 translation_domain=DOMAIN, translation_key="reservation_not_verified"
             ) from None
-        reservations = data[COORDINATOR_RESERVATIONS_KEY]
-        reservations.update_interval = RESERVATIONS_UPDATE_INTERVAL
-        reservations.async_set_updated_data(table)
+        reservations = data.get(COORDINATOR_RESERVATIONS_KEY)
+        if (
+            reservations is not None
+            and entry.data.get(CONF_ENABLE_NETWORK_DIAGNOSTICS_POLLING) is True
+            and hass.data[DOMAIN].get(entry.entry_id) is data
+        ):
+            reservations.update_interval = RESERVATIONS_UPDATE_INTERVAL
+            reservations.async_set_updated_data(table)
         return {"removed_ip" if remove else ATTR_RESERVED_IP: ip, "changed": changed}
 
     async def async_reserve_current_ip(call: ServiceCall) -> ServiceResponse:

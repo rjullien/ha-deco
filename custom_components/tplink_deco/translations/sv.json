@@ -487,6 +487,7 @@
         "title": "Uppdatering och närvaro",
         "description": "Frånvarofördröjningen styr när en klient markeras som borta.\n\n[Läs mer i wikin]({wiki_url})",
         "data": {
+          "enable_network_diagnostics_polling": "Läs driftläge och DHCP-reservationer var femte minut",
           "scan_interval": "Seconds between updates",
           "device_list_interval": "Seconds between Deco status updates (0 disables automatic updates after startup)",
           "consider_home": "Sekunder att vänta tills att en enhet markeras som inte hemma efter inkativitet.",

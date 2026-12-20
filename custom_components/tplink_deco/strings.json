@@ -517,6 +517,7 @@
         "title": "Polling and presence",
         "description": "Deco status updates are separate from client updates. The away delay determines when a missing client is marked away.\n\n[Read more in the wiki]({wiki_url})",
         "data": {
+          "enable_network_diagnostics_polling": "Read operating mode and DHCP reservations every 5 minutes",
           "scan_interval": "Seconds between updates",
           "device_list_interval": "Seconds between Deco status updates (0 disables automatic updates after startup)",
           "consider_home": "Seconds to wait before marking a device tracker as not home after it is no longer seen.",

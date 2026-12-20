@@ -24,13 +24,14 @@ from homeassistant.requirements import RequirementsNotFound
 from homeassistant.requirements import async_process_requirements
 import voluptuous as vol
 
-from .__init__ import async_create_and_refresh_coordinators
+from . import async_create_and_refresh_coordinators
 from .const import CONF_ALLOW_WIFI_AUTOMATIONS
 from .const import CONF_CLIENT_POSTFIX
 from .const import CONF_CLIENT_PREFIX
 from .const import CONF_DECO_POSTFIX
 from .const import CONF_DECO_PREFIX
 from .const import CONF_DEVICE_LIST_INTERVAL
+from .const import CONF_ENABLE_NETWORK_DIAGNOSTICS_POLLING
 from .const import CONF_ENABLE_NEW_CLIENT_TRACKERS
 from .const import CONF_EXPERIMENTAL_CLIENT_BLOCK_CONTROLS
 from .const import CONF_EXPERIMENTAL_CLIENT_RENAME_CONTROLS
@@ -435,6 +436,10 @@ def _get_schema(data: dict[str, Any], *, wifi_options: bool = False):
     if wifi_options:
         schema.update(
             {
+                vol.Optional(
+                    CONF_ENABLE_NETWORK_DIAGNOSTICS_POLLING,
+                    default=data.get(CONF_ENABLE_NETWORK_DIAGNOSTICS_POLLING, False),
+                ): bool,
                 vol.Required(
                     CONF_EXPERIMENTAL_WIFI_OPTIMIZATION,
                     default=data.get(CONF_EXPERIMENTAL_WIFI_OPTIMIZATION, False),
@@ -1619,7 +1624,11 @@ class TplinkDecoOptionsFlowHandler(
         return self._connection_error_form(self.data, errors)
 
     async def async_step_polling(self, user_input=None):
-        fields = (CONF_SCAN_INTERVAL, *POLLING_DETAILS)
+        fields = (
+            CONF_SCAN_INTERVAL,
+            *POLLING_DETAILS,
+            CONF_ENABLE_NETWORK_DIAGNOSTICS_POLLING,
+        )
         errors = {}
         if user_input is not None:
             updates = _submitted_fields(user_input, fields)

@@ -30,7 +30,7 @@ See the [public ha-deco roadmap](https://github.com/users/dkwolf1/projects/2) fo
 
 ### Optional diagnostics and controls
 
-- **DHCP and operating mode:** supported meshes expose the reservation table and `reserved_ip` on trackers. [Adding or removing reservations](https://github.com/dkwolf1/ha-deco/wiki/Configuration#dhcp-reservations) is experimental, off by default and requires router mode. It may interrupt Wi-Fi.
+- **DHCP and operating mode:** enable **Read operating mode and DHCP reservations every 5 minutes** under **Polling and presence** to expose these sensors and `reserved_ip` on trackers. This is off by default. [Adding or removing reservations](https://github.com/dkwolf1/ha-deco/wiki/Configuration#dhcp-reservations) is a separate experimental option, also off by default. Actions still check router mode and verify the table even when polling is off. They may interrupt Wi-Fi.
 - **Satellite performance:** [enroll each satellite separately](https://github.com/dkwolf1/ha-deco/wiki/Configuration#satellite-performance) after verifying its HTTPS fingerprint. Each enrolled satellite uses a separate session and a 60-second interval.
 - **Deco LEDs:** [LED control](https://github.com/dkwolf1/ha-deco/wiki/Configuration#deco-leds) requires the optional Wi-Fi optimization connection and a separate opt-in. It reads configured profiles every two minutes without scanning. Administrators can change individual profiles, not followers; changing the main profile also affects its followers.
 - **Mesh health:** the button or action pings nodes on demand. Restoring the last result doesn't start another check.
@@ -229,6 +229,8 @@ optional Wi-Fi controls without affecting regular polling.
 - Include multi-mesh and login fixes, Home Assistant 2026.12 device compatibility, reorganized settings and session ID redaction on empty legacy responses.
 - Merge notes: incorporated the previous fork's v4.8 adaptations, including serialized mode/DHCP operations, presence retention for ambiguous clients on empty nodes and support for listed clients without an `online` flag. Explicitly offline clients are still rejected for reservations.
 - Fork safeguards preserved: session recovery, client polling backoff, extended intervals, tracker restoration, health diagnostics and long syslog continuation headers. Wi-Fi optimization, satellite performance and LED polling remain off by default.
+- Unlike upstream, mode/DHCP monitoring is opt-in: two reads at setup and roughly 24 per hour on a compatible main Deco when enabled, excluding retries and resumes. The resume action also refreshes Wi-Fi once, unlike v4.2.0.0. Enabled LED monitoring adds three TMP reads per cycle (about 90 per hour).
+- Fix credential checks before a config entry exists: read topology without constructing entry-bound client pollers, and log out on success or failure.
 
 ---
 

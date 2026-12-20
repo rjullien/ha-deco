@@ -487,6 +487,7 @@
         "title": "Aktualizácia a prítomnosť",
         "description": "Časový limit určuje, kedy sa klient označí ako neprítomný.\n\n[Viac vo wiki]({wiki_url})",
         "data": {
+          "enable_network_diagnostics_polling": "Čítať prevádzkový režim a rezervácie DHCP každých 5 minút",
           "scan_interval": "Sekúnd medzi aktualizáciami",
           "device_list_interval": "Počet sekúnd medzi aktualizáciami stavu zariadenia Deco (hodnota 0 vypne automatické aktualizácie po spustení)",
           "consider_home": "Sekundy čakania, kým sa sledovač zariadenia označí ako neprítomný po tom, čo ho nikto nevidel.",

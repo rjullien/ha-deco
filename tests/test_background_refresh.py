@@ -10,6 +10,7 @@ import pytest
 from custom_components.tplink_deco import async_setup_entry
 from custom_components.tplink_deco import config_flow
 from custom_components.tplink_deco import wifi_optimization
+from custom_components.tplink_deco.const import CONF_ENABLE_NETWORK_DIAGNOSTICS_POLLING
 from custom_components.tplink_deco.const import CONF_EXPERIMENTAL_WIFI_OPTIMIZATION
 from custom_components.tplink_deco.const import COORDINATOR_CLIENTS_KEY
 from custom_components.tplink_deco.const import COORDINATOR_DECOS_KEY
@@ -55,7 +56,7 @@ async def test_default_wifi_optimization_setup_skips_tmp_connection():
 
     config_entry = MagicMock()
     config_entry.entry_id = "entry"
-    config_entry.data = {}
+    config_entry.data = {CONF_ENABLE_NETWORK_DIAGNOSTICS_POLLING: True}
     config_entry.async_create_background_task.side_effect = capture_background_task
     services = SimpleNamespace(
         has_service=MagicMock(return_value=False),

@@ -512,6 +512,7 @@
         "title": "Polling en bereikbaarheid",
         "description": "Deco-statusupdates staan los van clientupdates. De afwezigheidsvertraging bepaalt wanneer een niet meer geziene client als afwezig wordt gemarkeerd.\n\n[Meer uitleg in de Wiki]({wiki_url})",
         "data": {
+          "enable_network_diagnostics_polling": "Lees de bedrijfsmodus en DHCP-reserveringen elke 5 minuten",
           "scan_interval": "Clientupdates (seconden)",
           "device_list_interval": "Deco-statusupdates (seconden; 0 = geen automatische updates)",
           "consider_home": "Wachttijd voordat een client afwezig is (seconden)",

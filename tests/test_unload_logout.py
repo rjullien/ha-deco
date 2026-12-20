@@ -12,10 +12,13 @@ from custom_components.tplink_deco.api import TplinkDecoApi
 from custom_components.tplink_deco.const import COORDINATOR_CLIENTS_KEY
 from custom_components.tplink_deco.const import COORDINATOR_DECOS_KEY
 from custom_components.tplink_deco.const import COORDINATOR_MOBILE_KEY
+from custom_components.tplink_deco.const import COORDINATOR_MODE_KEY
 from custom_components.tplink_deco.const import COORDINATOR_RESERVATIONS_KEY
 from custom_components.tplink_deco.const import COORDINATOR_WIRELESS_KEY
 from custom_components.tplink_deco.const import DOMAIN
+from custom_components.tplink_deco.const import LED_STATUS_KEY
 from custom_components.tplink_deco.const import PLATFORMS
+from custom_components.tplink_deco.const import SATELLITE_PERFORMANCE_KEY
 
 
 @pytest.fixture
@@ -116,6 +119,9 @@ async def test_unload_cleans_up_after_platforms_unload():
                 COORDINATOR_MOBILE_KEY: mobile,
                 COORDINATOR_RESERVATIONS_KEY: reservations,
                 COORDINATOR_WIRELESS_KEY: wireless,
+                COORDINATOR_MODE_KEY: _coordinator("mode", events),
+                LED_STATUS_KEY: _coordinator("led", events),
+                SATELLITE_PERFORMANCE_KEY: {"sat": _coordinator("satellite", events)},
             }
         }
     }
@@ -128,7 +134,10 @@ async def test_unload_cleans_up_after_platforms_unload():
         "clients_shutdown",
         "mobile_shutdown",
         "reservations_shutdown",
+        "mode_shutdown",
+        "led_shutdown",
         "wireless_shutdown",
+        "satellite_shutdown",
         "deco_close",
         "clients_close",
         "logout",

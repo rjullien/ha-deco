@@ -36,6 +36,13 @@ Le firmware Deco a peu de sessions admin. Chaque re-login en crée une ; trop de
 | B4  | Intervalles de polling étendus 180/240/300 s (prod tourne à 300 s)                                                                                                                                                                                      | `config_flow.py`, `select.py`                     | `test_get_scan_interval_extended_fork_option`, `test_get_scan_interval_accepts_fork_extended_option`                                                                                                                                                 |
 | B5  | Les lectures du mode et opérations DHCP prennent `_operation_lock` puis `_request_lock` sur toute la séquence ; les écritures restent sans retry                                                                                                        | `api.py`                                          | `test_explicit_api_operations_hold_request_lock`, `test_operating_mode_waits_for_request_lock`                                                                                                                                                       |
 
+**B6 — charge optionnelle.** Sans `enable_network_diagnostics_polling` explicite,
+aucun coordinateur mode/DHCP, ni lecture au démarrage, en régime établi ou à la reprise.
+Actif : deux lectures toutes les 5 minutes sur matériel compatible. L'autorisation
+d'écriture est indépendante ; une action DHCP conserve ses vérifications sans démarrer
+de minuterie (`test_mesh_load`, `test_credential_probe_does_not_create_optional_pollers`,
+`test_polling_diagnostics_opt_in_survives_naming`, `test_reservation_action_uses_only_the_trackers_entry`).
+
 ## C. Présence fiable (pas de faux « absent »)
 
 | #   | Garde-fou                                                                                                                                                                                                                                                                                                                                               | Où                                                                           | Test protecteur                                                                                             |

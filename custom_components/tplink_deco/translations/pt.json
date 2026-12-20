@@ -483,6 +483,7 @@
         "title": "Atualização e presença",
         "description": "O atraso de ausência determina quando um cliente é considerado ausente.\n\n[Mais informações na wiki]({wiki_url})",
         "data": {
+          "enable_network_diagnostics_polling": "Ler o modo de funcionamento e as reservas DHCP a cada 5 minutos",
           "scan_interval": "Seconds between updates",
           "device_list_interval": "Seconds between Deco status updates (0 disables automatic updates after startup)",
           "consider_home": "Segundos de espera até marcar um rastreador de dispositivo reconhecer como fora de casa depois de não ser visto.",

@@ -950,6 +950,46 @@ async def test_led_can_be_disabled_after_wifi_setup_is_turned_off():
 
 
 @pytest.mark.asyncio
+async def test_polling_diagnostics_opt_in_survives_naming():
+    flow, entry = _flow("options")
+    toggle = "enable_network_diagnostics_polling"
+    entry.data.update(
+        {
+            CONF_SCAN_INTERVAL: 300,
+            config_flow.CONF_CONSIDER_HOME: 600,
+            CONF_SYSLOG_HOST: "logs.example.org",
+        }
+    )
+    await flow.async_step_init()
+    schema = (await flow.async_step_polling())["data_schema"]
+    assert schema({})[toggle] is False
+    for enabled in (True, False):
+        await flow.async_step_polling(schema({toggle: enabled}))
+        await flow.async_step_save_settings()
+        entry.data = flow.hass.config_entries.async_update_entry.call_args.kwargs[
+            "data"
+        ]
+        await flow.async_step_init()
+        await flow.async_step_naming({CONF_CLIENT_PREFIX: "Mobile"})
+        await flow.async_step_save_settings()
+        saved = flow.hass.config_entries.async_update_entry.call_args.kwargs["data"]
+        assert saved[toggle] is enabled
+        assert saved[CONF_CLIENT_PREFIX] == "Mobile"
+        for key in (
+            CONF_SCAN_INTERVAL,
+            config_flow.CONF_CONSIDER_HOME,
+            CONF_SYSLOG_HOST,
+            CONF_HOST,
+            CONF_PASSWORD,
+        ):
+            assert saved[key] == entry.data[key]
+        entry.data = saved
+        await flow.async_step_init()
+        schema = (await flow.async_step_polling())["data_schema"]
+        assert schema({})[toggle] is enabled
+
+
+@pytest.mark.asyncio
 async def test_client_settings_and_naming_save_independently():
     flow, entry = _flow("options")
     prefix = config_flow.CONF_CLIENT_PREFIX

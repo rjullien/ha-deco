@@ -496,6 +496,7 @@
         "title": "Interrogation et présence",
         "description": "Le délai d’absence détermine quand un client non détecté est considéré comme absent.\n\n[En savoir plus dans le wiki]({wiki_url})",
         "data": {
+          "enable_network_diagnostics_polling": "Lire le mode de fonctionnement et les réservations DHCP toutes les 5 minutes",
           "scan_interval": "Seconds between updates",
           "device_list_interval": "Seconds between Deco status updates (0 disables automatic updates after startup)",
           "consider_home": "Seconds to wait before marking a device tracker as not home after it is no longer seen.",

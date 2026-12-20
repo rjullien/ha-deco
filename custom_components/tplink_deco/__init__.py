@@ -40,6 +40,7 @@ from .const import CONF_CLIENT_PREFIX
 from .const import CONF_DECO_POSTFIX
 from .const import CONF_DECO_PREFIX
 from .const import CONF_DEVICE_LIST_INTERVAL
+from .const import CONF_ENABLE_NETWORK_DIAGNOSTICS_POLLING
 from .const import CONF_EXPERIMENTAL_LED_STATUS
 from .const import CONF_EXPERIMENTAL_WIFI_OPTIMIZATION
 from .const import CONF_EXPOSE_WIFI_SSIDS
@@ -136,9 +137,15 @@ async def async_create_and_refresh_coordinators(
         device_list_interval_seconds,
     )
     if config_entry is None:
-        await deco_coordinator._async_update_data()
-    else:
-        await deco_coordinator.async_config_entry_first_refresh()
+        # A credential probe only needs the topology, not entry-bound pollers.
+        try:
+            await deco_coordinator._async_update_data()
+        except BaseException:
+            await deco_coordinator.async_shutdown()
+            await api.async_logout()
+            raise
+        return {COORDINATOR_DECOS_KEY: deco_coordinator}
+    await deco_coordinator.async_config_entry_first_refresh()
 
     # A stored unavailable state has no device_type, so it is provisionally
     # restored as a client. The first device refresh identifies and removes
@@ -168,20 +175,16 @@ async def async_create_and_refresh_coordinators(
         config_entry,
         deco_coordinator,
     )
-    reservations_coordinator = TplinkDecoReservationsUpdateCoordinator(
-        hass,
-        api,
-        config_entry,
-        deco_coordinator,
-    )
     data = {
         COORDINATOR_DECOS_KEY: deco_coordinator,
         COORDINATOR_CLIENTS_KEY: clients_coordinator,
         COORDINATOR_MOBILE_KEY: mobile_coordinator,
-        COORDINATOR_RESERVATIONS_KEY: reservations_coordinator,
         COORDINATOR_WIRELESS_KEY: wireless_coordinator,
     }
-    if config_entry is not None:
+    if config_data.get(CONF_ENABLE_NETWORK_DIAGNOSTICS_POLLING) is True:
+        data[COORDINATOR_RESERVATIONS_KEY] = TplinkDecoReservationsUpdateCoordinator(
+            hass, api, config_entry, deco_coordinator
+        )
         data[COORDINATOR_MODE_KEY] = TplinkDecoModeUpdateCoordinator(
             hass, config_entry, deco_coordinator
         )
@@ -272,7 +275,6 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: ConfigEntry):
     deco_coordinator = data[COORDINATOR_DECOS_KEY]
     clients_coordinator = data[COORDINATOR_CLIENTS_KEY]
     mobile_coordinator = data[COORDINATOR_MOBILE_KEY]
-    reservations_coordinator = data[COORDINATOR_RESERVATIONS_KEY]
     wireless_coordinator = data[COORDINATOR_WIRELESS_KEY]
     data[MESH_HEALTH_KEY] = DecoMeshHealth(deco_coordinator)
     satellite_coordinators = create_satellite_coordinators(
@@ -340,16 +342,16 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: ConfigEntry):
         mobile_coordinator.async_refresh(),
         name="tplink_deco initial mobile data refresh",
     )
-    config_entry.async_create_background_task(
-        hass,
-        reservations_coordinator.async_refresh(),
-        name="tplink_deco initial address reservation refresh",
-    )
-    config_entry.async_create_background_task(
-        hass,
-        data[COORDINATOR_MODE_KEY].async_refresh(),
-        name="tplink_deco initial operating mode refresh",
-    )
+    for key, label in (
+        (COORDINATOR_RESERVATIONS_KEY, "address reservation"),
+        (COORDINATOR_MODE_KEY, "operating mode"),
+    ):
+        if (coordinator := data.get(key)) is not None:
+            config_entry.async_create_background_task(
+                hass,
+                coordinator.async_refresh(),
+                name=f"tplink_deco initial {label} refresh",
+            )
 
     syslog_forwarder = await async_setup_syslog_forwarder(
         hass, config_entry, deco_coordinator

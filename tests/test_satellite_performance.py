@@ -92,3 +92,13 @@ async def test_satellites_use_distinct_pins_and_sessions_and_fail_independently(
     decos.paused = True
     await coordinators["other"]._async_update_data()
     healthy.async_get_performance.assert_awaited_once()
+    decos.paused = False
+    decos.data.decos["other"].ip_address = "192.168.1.4"
+    replacement = Mock(
+        async_get_performance=AsyncMock(return_value={"result": {"cpu_usage": 0.2}})
+    )
+    api_factory.side_effect = [replacement]
+    await coordinators["other"]._async_update_data()
+    assert api_factory.call_args.args[1] == "https://192.168.1.4"
+    assert api_factory.call_args.kwargs["tls_fingerprint"] == "cd" * 32
+    healthy.async_get_performance.assert_awaited_once()

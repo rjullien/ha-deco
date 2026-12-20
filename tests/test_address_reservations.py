@@ -381,6 +381,7 @@ async def test_reserve_current_ip_never_replays_a_write(reply_lost):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("remove", [False, True])
+@pytest.mark.parametrize("polling", [False, True])
 @pytest.mark.parametrize(
     ("client_known", "access_point", "enabled"),
     [
@@ -391,7 +392,7 @@ async def test_reserve_current_ip_never_replays_a_write(reply_lost):
     ],
 )
 async def test_reservation_action_uses_only_the_trackers_entry(
-    client_known, access_point, enabled, remove
+    client_known, access_point, enabled, remove, polling
 ):
     tracker = SimpleNamespace(
         domain="device_tracker",
@@ -416,7 +417,7 @@ async def test_reservation_action_uses_only_the_trackers_entry(
                     COORDINATOR_CLIENTS_KEY: SimpleNamespace(
                         data={TEST_MAC: object()} if client_known else {}
                     ),
-                    COORDINATOR_RESERVATIONS_KEY: reservations,
+                    **({COORDINATOR_RESERVATIONS_KEY: reservations} if polling else {}),
                 }
             }
         }
@@ -432,7 +433,10 @@ async def test_reservation_action_uses_only_the_trackers_entry(
             "custom_components.tplink_deco.services.async_get_target_entry",
             return_value=SimpleNamespace(
                 entry_id="mesh-a",
-                data={CONF_EXPERIMENTAL_DHCP_RESERVATIONS: True} if enabled else {},
+                data={
+                    CONF_EXPERIMENTAL_DHCP_RESERVATIONS: enabled,
+                    "enable_network_diagnostics_polling": polling,
+                },
             ),
         ) as target,
         patch(
@@ -474,7 +478,10 @@ async def test_reservation_action_uses_only_the_trackers_entry(
                 "changed": True,
             }
             operation.assert_awaited_once_with(TEST_MAC)
-            reservations.async_set_updated_data.assert_called_once_with(TABLE)
+            if polling:
+                reservations.async_set_updated_data.assert_called_once_with(TABLE)
+            else:
+                reservations.async_set_updated_data.assert_not_called()
         else:
             with pytest.raises(ServiceValidationError):
                 await action(call)

@@ -298,7 +298,7 @@ async def async_setup_entry(
     coordinator_clients = data[COORDINATOR_CLIENTS_KEY]
     coordinator_mobile = data[COORDINATOR_MOBILE_KEY]
     coordinator_mode = data.get(COORDINATOR_MODE_KEY)
-    coordinator_reservations = data[COORDINATOR_RESERVATIONS_KEY]
+    coordinator_reservations = data.get(COORDINATOR_RESERVATIONS_KEY)
     coordinator_wireless = data.get(COORDINATOR_WIRELESS_KEY)
     registry = er.async_get(hass)
     for coordinator in data.get(SATELLITE_PERFORMANCE_KEY, {}).values():
@@ -513,6 +513,7 @@ async def async_setup_entry(
         master_deco = coordinator_decos.data.master_deco
         if (
             reservations_sensor_added
+            or coordinator_reservations is None
             or coordinator_reservations.data is None
             or master_deco is None
         ):
@@ -530,10 +531,11 @@ async def async_setup_entry(
         )
         reservations_sensor_added = True
 
-    entry.async_on_unload(
-        coordinator_reservations.async_add_listener(add_address_reservations_sensor)
-    )
-    add_address_reservations_sensor()
+    if coordinator_reservations is not None:
+        entry.async_on_unload(
+            coordinator_reservations.async_add_listener(add_address_reservations_sensor)
+        )
+        add_address_reservations_sensor()
 
     tracked_channels = set()
 
