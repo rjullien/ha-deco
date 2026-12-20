@@ -1,8 +1,11 @@
 # Fork safeguards — à préserver à chaque sync upstream
 
-Ce fork (`rjullien/ha-deco`) suit [dkwolf1/ha-deco](https://github.com/dkwolf1/ha-deco)
-et remplace l'ancien fork `rjullien/ha-tplink-deco`,
-qui a hérité de l'historique git de l'ancien amosyuen/ha-tplink-deco. Il sert à la **détection de présence** d'une maison réelle
+Seul `rjullien/ha-deco` est maintenu et suit [dkwolf1/ha-deco](https://github.com/dkwolf1/ha-deco).
+L'ancien fork `rjullien/ha-tplink-deco` est **abandonné** : plus de correctifs, de synchronisations
+ni de publications. Il reste accessible pour un retour arrière. Ne jamais installer les deux forks
+en parallèle : ils utilisent le même domaine `tplink_deco`.
+
+L'intégration sert à la **détection de présence** d'une maison réelle
 (4 Deco : master XE75Pro + 3× X50). Chaque point ci-dessous corrige un incident ou un risque
 réel. Un merge upstream qui en supprime un est une **régression**, même si la CI est verte.
 

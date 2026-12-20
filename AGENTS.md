@@ -24,7 +24,9 @@ bash skills/ha-tplink-deco-release/scripts/validate-release.sh <VERSION>
 
 ## Upstream sync — record git ancestry (day 1)
 
-The original amosyuen repository is no longer maintained. Never sync from it.
+The previous fork `rjullien/ha-tplink-deco` is no longer maintained. Keep it available for rollback. Do not target it for fixes, syncs, PRs or releases. Use `rjullien/ha-deco` only.
+
+The original upstream `amosyuen/ha-tplink-deco` is also no longer maintained. Never sync from it.
 
 The owner's HA (`ForkUpstreamMonitor`) uses GitHub compare `upstream-tag...main`, which counts commits by **ancestry, not content**. If the upstream tag is not an ancestor of `main`, it keeps alerting "N commit(s) behind" even when all the code is ported. Syncs target `dkwolf1/ha-deco` through the `upstream` remote.
 

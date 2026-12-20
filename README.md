@@ -22,7 +22,9 @@ For installation, configuration, troubleshooting, diagnostics, and firmware note
 
 **Switching from `amosyuen/ha-tplink-deco`?** If Marketplace shows **TP-Link Deco is in use**, cancel the uninstall prompt. To keep your existing Deco configuration, devices, and entity IDs, stay on the original installation for now. See the [migration guide](https://github.com/dkwolf1/ha-deco/wiki/Installation#switching-from-the-original-repository) for details.
 
-This fork, [rjullien/ha-deco](https://github.com/rjullien/ha-deco), replaces [rjullien/ha-tplink-deco](https://github.com/rjullien/ha-tplink-deco).
+> **The previous fork [rjullien/ha-tplink-deco](https://github.com/rjullien/ha-tplink-deco) is no longer maintained.** It remains available for existing installations and rollback. All new fixes, upstream syncs and releases go to [rjullien/ha-deco](https://github.com/rjullien/ha-deco), which follows [dkwolf1/ha-deco](https://github.com/dkwolf1/ha-deco).
+>
+> This does not migrate existing HACS installations. Both forks use the `tplink_deco` domain. Never install them side by side.
 
 For a dashboard view of your mesh, see the optional [TP-Link Deco Lovelace card (ha-tplink-card)](https://github.com/dkwolf1/ha-tplink-card). It shows mesh topology, connected clients, throughput, Wi-Fi status, and API diagnostics. Install the card separately after configuring the integration.
 
