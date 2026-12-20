@@ -10,6 +10,13 @@ def test_single_deco_identifier_returns_mac():
     assert deco_mac_from_identifiers({(DOMAIN, MAC)}) == MAC
 
 
+def test_ambiguous_deco_identifiers_are_not_a_write_target():
+    assert (
+        deco_mac_from_identifiers({(DOMAIN, MAC), (DOMAIN, "02:00:00:00:00:01")})
+        is None
+    )
+
+
 def test_deco_identifier_among_others_returns_mac():
     # Devices can carry extra identifiers (e.g. after a rename or an
     # integration overlap); the Deco MAC must still be found.

@@ -247,7 +247,9 @@ def async_setup_services(hass: HomeAssistant) -> None:
             macs.append(mac)
         if len(targets) != 1:
             raise ServiceValidationError("Select Deco nodes from the same mesh")
-        await entries[targets.pop()].api.async_reboot_decos(list(dict.fromkeys(macs)))
+        await entries[targets.pop()].api.async_reboot_decos(
+            list(dict.fromkeys(macs)), retry=False
+        )
 
     async def async_check_mesh_health(call: ServiceCall) -> ServiceResponse:
         entry = async_get_target_entry(hass, call.data.get(ATTR_CONFIG_ENTRY_ID))

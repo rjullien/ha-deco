@@ -231,6 +231,7 @@ optional Wi-Fi controls without affecting regular polling.
 - Fork safeguards preserved: session recovery, client polling backoff, extended intervals, tracker restoration, health diagnostics and long syslog continuation headers. Wi-Fi optimization, satellite performance and LED polling remain off by default.
 - Unlike upstream, mode/DHCP monitoring is opt-in: two reads at setup and roughly 24 per hour on a compatible main Deco when enabled, excluding retries and resumes. The resume action also refreshes Wi-Fi once, unlike v4.2.0.0. Enabled LED monitoring adds three TMP reads per cycle (about 90 per hour).
 - Fix credential checks before a config entry exists: read topology without constructing entry-bound client pollers, and log out on success or failure.
+- Send the reboot action only once, like the buttons. Refuse ambiguous Deco identifiers for reboot and LED actions.
 
 ---
 
@@ -700,7 +701,7 @@ A device is created for each deco. Each device contains the device_tracker entit
 
 ### Reboot Deco
 
-Reboots the specified decos. Example yaml:
+Reboots the selected Decos on one mesh. A timeout does not mean the command failed: the integration does not retry it. Check the mesh before sending another command. Example YAML:
 
 ```yaml
 action: tplink_deco.reboot_deco

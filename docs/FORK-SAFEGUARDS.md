@@ -43,6 +43,12 @@ d'écriture est indépendante ; une action DHCP conserve ses vérifications sans
 de minuterie (`test_mesh_load`, `test_credential_probe_does_not_create_optional_pollers`,
 `test_polling_diagnostics_opt_in_survives_naming`, `test_reservation_action_uses_only_the_trackers_entry`).
 
+**B7 — redémarrage sans répétition.** Le service `reboot_deco` conserve les
+appels automatiques par `device_id`, mais impose `retry=False` comme le bouton.
+Une réponse perdue doit remonter en erreur après un seul POST. Refuser les
+identifiants Deco ambigus avant toute écriture LED ou reboot
+(`test_reboot_service_never_replays_a_lost_reply`, `test_ambiguous_deco_identifiers_are_not_a_write_target`).
+
 ## C. Présence fiable (pas de faux « absent »)
 
 | #   | Garde-fou                                                                                                                                                                                                                                                                                                                                               | Où                                                                           | Test protecteur                                                                                             |
