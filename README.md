@@ -28,7 +28,14 @@ For a dashboard view of your mesh, see the optional [TP-Link Deco Lovelace card 
 
 See the [public ha-deco roadmap](https://github.com/users/dkwolf1/projects/2) for ideas, work in progress, and shipped features.
 
-> **New in v4.2.0:** On-demand Wi-Fi scanning and optimization, plus **Guest Wi-Fi**
+### Optional diagnostics and controls
+
+- **DHCP and operating mode:** supported meshes expose the reservation table and `reserved_ip` on trackers. [Adding or removing reservations](https://github.com/dkwolf1/ha-deco/wiki/Configuration#dhcp-reservations) is experimental, off by default and requires router mode. It may interrupt Wi-Fi.
+- **Satellite performance:** [enroll each satellite separately](https://github.com/dkwolf1/ha-deco/wiki/Configuration#satellite-performance) after verifying its HTTPS fingerprint. Each enrolled satellite uses a separate session and a 60-second interval.
+- **Deco LEDs:** [LED control](https://github.com/dkwolf1/ha-deco/wiki/Configuration#deco-leds) requires the optional Wi-Fi optimization connection and a separate opt-in. It reads configured profiles every two minutes without scanning. Administrators can change individual profiles, not followers; changing the main profile also affects its followers.
+- **Mesh health:** the button or action pings nodes on demand. Restoring the last result doesn't start another check.
+
+> **Wi-Fi controls:** On-demand Wi-Fi scanning and optimization, plus **Guest Wi-Fi**
 > and **IoT Wi-Fi 2.4 GHz** switches. These optional controls are off by default.
 > Scanning, optimization, and both switches were tested on a Deco X50
 > (hardware 1.0, firmware 1.11.1 Build 26081714 Rel. 32981). A
@@ -210,11 +217,20 @@ optional Wi-Fi controls without affecting regular polling.
 
 ## 📝 Changelog
 
-> **Fork status:** Aligned with upstream [dkwolf1/ha-deco](https://github.com/dkwolf1/ha-deco) **v4.2.0** (commit `9eda64c`, 2026-11-29). This fork replaces [rjullien/ha-tplink-deco](https://github.com/rjullien/ha-tplink-deco).
+> **Fork status:** Aligned with upstream [dkwolf1/ha-deco](https://github.com/dkwolf1/ha-deco) **v4.9.0** (commit `c2d031c`, 2026-12-16). This fork replaces [rjullien/ha-tplink-deco](https://github.com/rjullien/ha-tplink-deco).
 >
 > **Versioning:** `X.Y.Z.N` — `X.Y.Z` = upstream base, `N` = fork revision (e.g. `3.10.5.0` = upstream 3.10.5, fork rev 0).
 >
 > **HACS depuis v3.14.x :** `3.10.2.x` est numériquement inférieur à `3.14.1` — HACS ne proposera pas la mise à jour automatiquement. Utiliser **Redownload** / **Reinstall** sur le dépôt `rjullien/ha-deco`.
+
+### v4.9.0.0
+
+- Sync v4.3–4.9: confirmed reboot buttons, optional Wi-Fi automation, setup wizard, HTTPS certificate pinning, mesh health, manual Ethernet uplinks, operating mode, DHCP reservations, satellite performance and per-Deco LED controls.
+- Include multi-mesh and login fixes, Home Assistant 2026.12 device compatibility, reorganized settings and session ID redaction on empty legacy responses.
+- Merge notes: incorporated the previous fork's v4.8 adaptations, including serialized mode/DHCP operations, presence retention for ambiguous clients on empty nodes and support for listed clients without an `online` flag. Explicitly offline clients are still rejected for reservations.
+- Fork safeguards preserved: session recovery, client polling backoff, extended intervals, tracker restoration, health diagnostics and long syslog continuation headers. Wi-Fi optimization, satellite performance and LED polling remain off by default.
+
+---
 
 ### v4.2.0.0
 

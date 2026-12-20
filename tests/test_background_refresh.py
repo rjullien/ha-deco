@@ -18,6 +18,7 @@ from custom_components.tplink_deco.const import COORDINATOR_MODE_KEY
 from custom_components.tplink_deco.const import COORDINATOR_RESERVATIONS_KEY
 from custom_components.tplink_deco.const import COORDINATOR_WIRELESS_KEY
 from custom_components.tplink_deco.const import DOMAIN
+from custom_components.tplink_deco.const import LED_STATUS_KEY
 from custom_components.tplink_deco.const import WIFI_OPTIMIZATION_KEY
 
 
@@ -76,6 +77,7 @@ async def test_default_wifi_optimization_setup_skips_tmp_connection():
             new=AsyncMock(return_value=None),
         ),
         patch("custom_components.tplink_deco.DecoWifiOptimization") as optimization,
+        patch("custom_components.tplink_deco.DecoLedCoordinator") as led,
         patch.object(config_flow, "read_ssh_fingerprint") as read_fingerprint,
         patch.object(
             wifi_optimization.socket, "create_connection"
@@ -94,6 +96,8 @@ async def test_default_wifi_optimization_setup_skips_tmp_connection():
 
     assert config_entry.data.get(CONF_EXPERIMENTAL_WIFI_OPTIMIZATION, False) is False
     assert WIFI_OPTIMIZATION_KEY not in hass.data[DOMAIN][config_entry.entry_id]
+    assert LED_STATUS_KEY not in hass.data[DOMAIN][config_entry.entry_id]
+    led.assert_not_called()
     optimization.assert_not_called()
     read_fingerprint.assert_not_called()
     create_connection.assert_not_called()
