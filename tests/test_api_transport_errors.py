@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
 import logging
@@ -12,6 +13,7 @@ from unittest.mock import patch
 import aiohttp
 from aiohttp.client_reqrep import ConnectionKey
 import pytest
+from yarl import URL
 
 from custom_components.tplink_deco.api import TplinkDecoApi
 from custom_components.tplink_deco.api import aes_encrypt
@@ -25,6 +27,38 @@ def mock_session():
     session = MagicMock(spec=aiohttp.ClientSession)
     session.post = AsyncMock()
     return session
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cancel_owner", [False, True])
+async def test_cancelled_login_releases_waiters_without_stalling(api, cancel_owner):
+    entered = asyncio.Event()
+    release = asyncio.Event()
+
+    async def login():
+        entered.set()
+        await release.wait()
+
+    api._async_login = AsyncMock(side_effect=login)
+    owner = asyncio.create_task(api.async_login())
+    await entered.wait()
+    waiter = asyncio.create_task(api.async_login())
+    await asyncio.sleep(0)
+    cancelled = owner if cancel_owner else waiter
+    cancelled.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        async with asyncio.timeout(1):
+            await asyncio.shield(cancelled)
+    if cancel_owner:
+        with pytest.raises(asyncio.CancelledError):
+            async with asyncio.timeout(1):
+                await asyncio.shield(waiter)
+    else:
+        release.set()
+        async with asyncio.timeout(1):
+            await asyncio.shield(owner)
+    assert api._login_future is None
+    api._async_login.assert_awaited_once()
 
 
 @pytest.fixture
@@ -224,6 +258,26 @@ async def test_async_list_devices_403_relogs_in(api, mock_session):
     _assert_authenticated(api)
 
 
+def test_http_status_errors_drop_request_details():
+    from custom_components.tplink_deco.api import _raise_for_http_status
+
+    response = MagicMock()
+    request = MagicMock(real_url="https://example.test/;stok=private-session")
+    response.raise_for_status.side_effect = aiohttp.ClientResponseError(
+        request_info=request,
+        history=(),
+        status=403,
+        message="private-server-message",
+        headers={"Set-Cookie": "private-cookie"},
+    )
+    with pytest.raises(aiohttp.ClientResponseError) as caught:
+        _raise_for_http_status(response)
+    assert caught.value.status == 403
+    assert str(caught.value) == "HTTP 403"
+    assert "private-" not in repr(caught.value)
+    assert caught.value.__suppress_context__
+
+
 def _authenticate_outer(api):
     api._use_outer_session = True
     api._outer_id = "stale-id"
@@ -283,6 +337,28 @@ def _setup_outer_recovery(api, mock_session, stale_response):
     api._async_outer_login = AsyncMock(side_effect=fresh_login)
     mock_session.post.side_effect = post
     return state
+
+
+@pytest.mark.asyncio
+async def test_outer_empty_logout_response_does_not_log_session_id(
+    api, mock_session, caplog
+):
+    _authenticate_outer(api)
+    api._outer_id = "secret-session-id"
+    api._encode_payload = MagicMock(return_value="payload")
+    response = _outer_response("")
+    response.url = URL(
+        "http://192.168.1.1/admin/system?form=logout&id=secret-session-id"
+    )
+    mock_session.post.return_value = response
+
+    with caplog.at_level(logging.DEBUG, logger="custom_components.tplink_deco.api"):
+        await api.async_logout()
+
+    assert "Logout outer response was empty" in caplog.text
+    assert "http://192.168.1.1/admin/system" in caplog.text
+    assert "secret-session-id" not in caplog.text
+    assert api._outer_id is None
 
 
 @pytest.mark.asyncio
@@ -545,7 +621,8 @@ async def test_client_list_http_500_keeps_auth_session(api, mock_session, caplog
         )
 
     _assert_authenticated(api)
-    assert "HTTP 500 (Internal Server Error)" in caplog.text
+    assert "List Clients server response error: HTTP 500" in caplog.text
+    assert "Internal Server Error" not in caplog.text
     assert any(
         record.levelno == logging.WARNING and "keeping session" in record.message
         for record in caplog.records

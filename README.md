@@ -22,13 +22,22 @@ For installation, configuration, troubleshooting, diagnostics, and firmware note
 
 **Switching from `amosyuen/ha-tplink-deco`?** If Marketplace shows **TP-Link Deco is in use**, cancel the uninstall prompt. To keep your existing Deco configuration, devices, and entity IDs, stay on the original installation for now. See the [migration guide](https://github.com/dkwolf1/ha-deco/wiki/Installation#switching-from-the-original-repository) for details.
 
-This fork, [rjullien/ha-deco](https://github.com/rjullien/ha-deco), replaces [rjullien/ha-tplink-deco](https://github.com/rjullien/ha-tplink-deco).
+> **The previous fork [rjullien/ha-tplink-deco](https://github.com/rjullien/ha-tplink-deco) is no longer maintained.** It remains available for existing installations and rollback. All new fixes, upstream syncs and releases go to [rjullien/ha-deco](https://github.com/rjullien/ha-deco), which follows [dkwolf1/ha-deco](https://github.com/dkwolf1/ha-deco).
+>
+> This does not migrate existing HACS installations. Both forks use the `tplink_deco` domain. Never install them side by side.
 
 For a dashboard view of your mesh, see the optional [TP-Link Deco Lovelace card (ha-tplink-card)](https://github.com/dkwolf1/ha-tplink-card). It shows mesh topology, connected clients, throughput, Wi-Fi status, and API diagnostics. Install the card separately after configuring the integration.
 
 See the [public ha-deco roadmap](https://github.com/users/dkwolf1/projects/2) for ideas, work in progress, and shipped features.
 
-> **New in v4.2.0:** On-demand Wi-Fi scanning and optimization, plus **Guest Wi-Fi**
+### Optional diagnostics and controls
+
+- **DHCP and operating mode:** enable **Read operating mode and DHCP reservations every 5 minutes** under **Polling and presence** to expose these sensors and `reserved_ip` on trackers. This is off by default. [Adding or removing reservations](https://github.com/dkwolf1/ha-deco/wiki/Configuration#dhcp-reservations) is a separate experimental option, also off by default. Actions still check router mode and verify the table even when polling is off. They may interrupt Wi-Fi.
+- **Satellite performance:** [enroll each satellite separately](https://github.com/dkwolf1/ha-deco/wiki/Configuration#satellite-performance) after verifying its HTTPS fingerprint. Each enrolled satellite uses a separate session and a 60-second interval.
+- **Deco LEDs:** [LED control](https://github.com/dkwolf1/ha-deco/wiki/Configuration#deco-leds) requires the optional Wi-Fi optimization connection and a separate opt-in. It reads configured profiles every two minutes without scanning. Administrators can change individual profiles, not followers; changing the main profile also affects its followers.
+- **Mesh health:** the button or action pings nodes on demand. Restoring the last result doesn't start another check.
+
+> **Wi-Fi controls:** On-demand Wi-Fi scanning and optimization, plus **Guest Wi-Fi**
 > and **IoT Wi-Fi 2.4 GHz** switches. These optional controls are off by default.
 > Scanning, optimization, and both switches were tested on a Deco X50
 > (hardware 1.0, firmware 1.11.1 Build 26081714 Rel. 32981). A
@@ -210,11 +219,25 @@ optional Wi-Fi controls without affecting regular polling.
 
 ## 📝 Changelog
 
-> **Fork status:** Aligned with upstream [dkwolf1/ha-deco](https://github.com/dkwolf1/ha-deco) **v4.2.0** (commit `9eda64c`, 2026-11-29). This fork replaces [rjullien/ha-tplink-deco](https://github.com/rjullien/ha-tplink-deco).
+> **Fork status:** Aligned with upstream [dkwolf1/ha-deco](https://github.com/dkwolf1/ha-deco) **v4.9.0** (commit `c2d031c`, 2026-12-16). This fork replaces [rjullien/ha-tplink-deco](https://github.com/rjullien/ha-tplink-deco).
 >
 > **Versioning:** `X.Y.Z.N` — `X.Y.Z` = upstream base, `N` = fork revision (e.g. `3.10.5.0` = upstream 3.10.5, fork rev 0).
 >
 > **HACS depuis v3.14.x :** `3.10.2.x` est numériquement inférieur à `3.14.1` — HACS ne proposera pas la mise à jour automatiquement. Utiliser **Redownload** / **Reinstall** sur le dépôt `rjullien/ha-deco`.
+
+### v4.9.0.0
+
+- Sync v4.3–4.9: confirmed reboot buttons, optional Wi-Fi automation, setup wizard, HTTPS certificate pinning, mesh health, manual Ethernet uplinks, operating mode, DHCP reservations, satellite performance and per-Deco LED controls.
+- Include multi-mesh and login fixes, Home Assistant 2026.12 device compatibility, reorganized settings and session ID redaction on empty legacy responses.
+- Merge notes: incorporated the previous fork's v4.8 adaptations, including serialized mode/DHCP operations, presence retention for ambiguous clients on empty nodes and support for listed clients without an `online` flag. Explicitly offline clients are still rejected for reservations.
+- Fork safeguards preserved: session recovery, client polling backoff, extended intervals, tracker restoration, health diagnostics and long syslog continuation headers. Wi-Fi optimization, satellite performance and LED polling remain off by default.
+- Unlike upstream, mode/DHCP monitoring is opt-in: two reads at setup and roughly 24 per hour on a compatible main Deco when enabled, excluding retries and resumes. The resume action also refreshes Wi-Fi once, unlike v4.2.0.0. Enabled LED monitoring adds three TMP reads per cycle (about 90 per hour).
+- Fix credential checks before a config entry exists: read topology without constructing entry-bound client pollers, and log out on success or failure.
+- Send the reboot action only once, like the buttons. Refuse ambiguous Deco identifiers for reboot and LED actions.
+- Release each enrolled satellite session on unload if the node is still online at the same address and its session is not suspended.
+- Prefer a connected Wi-Fi sighting over a duplicate wired row even when the Wi-Fi row omits `online`.
+
+---
 
 ### v4.2.0.0
 
@@ -559,6 +582,11 @@ warning and stops forwarding until it's reloaded.
 
 ## 🔧 Services
 
+**Upgrading automations with multiple meshes:** `pause_polling` and `resume_polling`
+now target one mesh at a time. With multiple entries loaded, supply `config_entry_id`
+in the action data and call the action once per intended mesh. With a single loaded
+mesh, existing calls without an ID still work.
+
 - `tplink_deco.pause_polling`
 - `tplink_deco.resume_polling`
 - `tplink_deco.reboot_deco`
@@ -682,7 +710,7 @@ A device is created for each deco. Each device contains the device_tracker entit
 
 ### Reboot Deco
 
-Reboots the specified decos. Example yaml:
+Reboots the selected Decos on one mesh. A timeout does not mean the command failed: the integration does not retry it. Check the mesh before sending another command. Example YAML:
 
 ```yaml
 action: tplink_deco.reboot_deco

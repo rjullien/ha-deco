@@ -1,13 +1,20 @@
 """Tests for device-registry identifier handling (reboot_deco service)."""
 
-from custom_components.tplink_deco import deco_mac_from_identifiers
 from custom_components.tplink_deco.const import DOMAIN
+from custom_components.tplink_deco.device import deco_mac_from_identifiers
 
 MAC = "AA:BB:CC:DD:EE:FF"
 
 
 def test_single_deco_identifier_returns_mac():
     assert deco_mac_from_identifiers({(DOMAIN, MAC)}) == MAC
+
+
+def test_ambiguous_deco_identifiers_are_not_a_write_target():
+    assert (
+        deco_mac_from_identifiers({(DOMAIN, MAC), (DOMAIN, "02:00:00:00:00:01")})
+        is None
+    )
 
 
 def test_deco_identifier_among_others_returns_mac():

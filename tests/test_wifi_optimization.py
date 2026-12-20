@@ -1,5 +1,6 @@
 """Tests for experimental Deco Wi-Fi controls."""
 
+import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from unittest.mock import Mock
@@ -12,6 +13,7 @@ import pytest
 
 from custom_components.tplink_deco import config_flow
 from custom_components.tplink_deco import wifi_optimization as wifi
+from custom_components.tplink_deco.const import CONF_ALLOW_WIFI_AUTOMATIONS
 from custom_components.tplink_deco.const import CONF_DEVICE_LIST_INTERVAL
 from custom_components.tplink_deco.const import CONF_EXPERIMENTAL_WIFI_OPTIMIZATION
 from custom_components.tplink_deco.const import CONF_WIFI_OPTIMIZATION_EMAIL
@@ -148,7 +150,9 @@ async def test_discovered_fingerprint_is_saved_only_after_confirmation(monkeypat
         CONF_WIFI_OPTIMIZATION_EMAIL: "owner@example.test",
         CONF_WIFI_OPTIMIZATION_FINGERPRINT: "b" * 64,
     }
-    form = await flow.async_step_init(user_input)
+    review = await flow.async_step_wifi(user_input)
+    assert review["step_id"] == "wifi_details"
+    form = await flow.async_step_wifi_details(user_input)
     assert form["step_id"] == "wifi_fingerprint"
     assert form["description_placeholders"] == {
         "host": "192.0.2.1",
@@ -163,6 +167,7 @@ async def test_discovered_fingerprint_is_saved_only_after_confirmation(monkeypat
     flow.hass.config_entries.async_update_entry.assert_not_called()
 
     await flow.async_step_wifi_fingerprint({"trust_fingerprint": True})
+    await flow.async_step_save_settings()
     saved = flow.hass.config_entries.async_update_entry.call_args.kwargs["data"]
     assert saved[CONF_WIFI_OPTIMIZATION_FINGERPRINT] == "a" * 64
 
@@ -171,42 +176,47 @@ async def test_discovered_fingerprint_is_saved_only_after_confirmation(monkeypat
 @pytest.mark.parametrize("changed", [False, True])
 async def test_keep_existing_fingerprint_only_for_the_same_host(monkeypatch, changed):
     flow = _options_flow(monkeypatch, stored="1" * 64)
-    form = await flow.async_step_init(
-        {
-            CONF_HOST: "http://192.0.2.2" if changed else "https://192.0.2.1",
-            CONF_EXPERIMENTAL_WIFI_OPTIMIZATION: True,
-            CONF_WIFI_OPTIMIZATION_EMAIL: "owner@example.test",
-        }
+    await flow._async_submit_connection(
+        {CONF_HOST: "http://192.0.2.2" if changed else "https://192.0.2.1"}
     )
-    if changed:
-        assert form["step_id"] == "wifi_fingerprint"
-        flow.hass.config_entries.async_update_entry.assert_not_called()
-    else:
-        config_flow.async_process_requirements.assert_not_awaited()
-        saved = flow.hass.config_entries.async_update_entry.call_args.kwargs["data"]
+    await flow.async_step_save_settings()
+    config_flow.async_process_requirements.assert_not_awaited()
+    saved = flow.hass.config_entries.async_update_entry.call_args.kwargs["data"]
+    if not changed:
         assert saved[CONF_WIFI_OPTIMIZATION_FINGERPRINT] == "1" * 64
+    else:
+        assert CONF_WIFI_OPTIMIZATION_FINGERPRINT not in saved
 
 
 @pytest.mark.asyncio
-async def test_failed_discovery_leaves_options_unchanged(monkeypatch):
-    flow = _options_flow(monkeypatch, discovery_error=TimeoutError)
-    form = await flow.async_step_init(
+@pytest.mark.parametrize(
+    ("discovery_error", "error"),
+    [
+        (TimeoutError, "wifi_fingerprint_unavailable"),
+        (ConnectionRefusedError, "wifi_tmp_connection_refused"),
+    ],
+)
+async def test_failed_discovery_leaves_options_unchanged(
+    monkeypatch, discovery_error, error
+):
+    flow = _options_flow(monkeypatch, discovery_error=discovery_error)
+    await flow.async_step_wifi({CONF_EXPERIMENTAL_WIFI_OPTIMIZATION: True})
+    form = await flow.async_step_wifi_details(
         {
-            CONF_EXPERIMENTAL_WIFI_OPTIMIZATION: True,
             CONF_WIFI_OPTIMIZATION_EMAIL: "owner@example.test",
         }
     )
-    assert form["step_id"] == "init"
-    assert form["errors"] == {"base": "wifi_fingerprint_unavailable"}
+    assert form["step_id"] == "wifi_details"
+    assert form["errors"] == {"base": error}
     flow.hass.config_entries.async_update_entry.assert_not_called()
 
 
 @pytest.mark.asyncio
 async def test_manual_renewal_requires_confirmation_and_is_not_saved(monkeypatch):
     flow = _options_flow(monkeypatch, stored="1" * 64)
-    form = await flow.async_step_init(
+    await flow.async_step_wifi({CONF_EXPERIMENTAL_WIFI_OPTIMIZATION: True})
+    form = await flow.async_step_wifi_details(
         {
-            CONF_EXPERIMENTAL_WIFI_OPTIMIZATION: True,
             CONF_WIFI_OPTIMIZATION_EMAIL: "owner@example.test",
             config_flow.RENEW_WIFI_FINGERPRINT: True,
         }
@@ -214,6 +224,7 @@ async def test_manual_renewal_requires_confirmation_and_is_not_saved(monkeypatch
     assert form["step_id"] == "wifi_fingerprint"
     flow.hass.config_entries.async_update_entry.assert_not_called()
     await flow.async_step_wifi_fingerprint({"trust_fingerprint": True})
+    await flow.async_step_save_settings()
     saved = flow.hass.config_entries.async_update_entry.call_args.kwargs["data"]
     assert saved[CONF_WIFI_OPTIMIZATION_FINGERPRINT] == "a" * 64
     assert config_flow.RENEW_WIFI_FINGERPRINT not in saved
@@ -235,6 +246,24 @@ def test_scan_acknowledgement_does_not_claim_finished(monkeypatch):
     )
     client.raw.assert_not_called()
     client.close.assert_called_once()
+
+
+def test_automated_scan_waits_for_active_scan_even_after_advice_changes(monkeypatch):
+    client = Mock()
+    client.set.return_value = True
+    client.get.side_effect = [
+        _quality("idle", "optimal"),
+        _quality("idle", "optimizable"),
+        _quality("waiting", "checking"),
+        _quality("scanning", "checking"),
+        _quality("idle", "optimizable"),
+    ]
+    monkeypatch.setattr(wifi, "sleep", Mock())
+    assert (
+        wifi._run_wifi_operation(client, False, confirm_scan=True) == _observed_scan()
+    )
+    assert client.get.call_count == 5
+    client.raw.assert_not_called()
 
 
 @pytest.mark.parametrize(
@@ -272,6 +301,7 @@ async def test_optimization_requires_same_admin_to_press_twice(monkeypatch):
     monkeypatch.setattr(wifi, "async_call_later", Mock(side_effect=lambda *_: Mock()))
     monkeypatch.setattr(wifi, "async_dispatcher_send", Mock())
     hass = Mock()
+    hass.data = {}
     hass.async_add_executor_job = AsyncMock(
         return_value={"advice": "optimal", "outcome": "advice_cleared"}
     )
@@ -313,3 +343,204 @@ async def test_wifi_buttons_reject_non_admin():
     with pytest.raises(Unauthorized):
         await button.async_press()
     controls.async_press.assert_not_awaited()
+
+
+def _automation_controls(monkeypatch, *, enabled=True, hass=None, entry_id="entry"):
+    monkeypatch.setattr(wifi, "async_dispatcher_send", Mock())
+    if hass is None:
+        hass = Mock(data={}, async_add_executor_job=AsyncMock())
+    entry = Mock(entry_id=entry_id, data={CONF_ALLOW_WIFI_AUTOMATIONS: enabled})
+    decos = Mock(
+        paused=False,
+        last_update_success=True,
+        data=SimpleNamespace(master_deco=SimpleNamespace(mac="node", online=True)),
+    )
+    controls = wifi.DecoWifiOptimization(
+        hass,
+        entry,
+        decos,
+        Mock(async_refresh=AsyncMock()),
+        "https://192.0.2.1",
+        "owner@example.test",
+        "password",
+        "1" * 64,
+    )
+    controls._ensure_library = AsyncMock()
+    return controls
+
+
+def _observed_scan():
+    return {
+        "advice": "optimizable",
+        "outcome": "scan_observed",
+        "acknowledged": True,
+        "scanning_observed": True,
+    }
+
+
+@pytest.mark.asyncio
+async def test_wifi_automation_is_off_by_default(monkeypatch):
+    controls = _automation_controls(monkeypatch, enabled=False)
+    controls._entry.data.clear()
+    with pytest.raises(HomeAssistantError) as err:
+        await controls.async_run_automation(optimize=False)
+    assert err.value.translation_key == "wifi_automation_disabled"
+    controls.hass.async_add_executor_job.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"outcome": "scan_not_observed"},
+        {"outcome": "advice_changed"},
+        {"scanning_observed": False},
+        {"acknowledged": False},
+        {"advice": "optimal"},
+    ],
+)
+async def test_automation_cannot_optimize_without_fresh_evidence(
+    monkeypatch, overrides
+):
+    controls = _automation_controls(monkeypatch)
+    controls.hass.async_add_executor_job.return_value = _observed_scan() | overrides
+    result = await controls.async_run_automation(optimize=False)
+    assert result["can_optimize"] is False
+    assert "scan_id" not in result
+    with pytest.raises(HomeAssistantError) as err:
+        await controls.async_run_automation(optimize=True, scan_id="fake")
+    assert err.value.translation_key == "wifi_automation_scan_required"
+    controls.hass.async_add_executor_job.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_automation_selects_one_entry_and_consumes_ticket_on_timeout(monkeypatch):
+    controls = _automation_controls(monkeypatch)
+    other = _automation_controls(monkeypatch)
+    controls.hass.async_add_executor_job.side_effect = [_observed_scan(), TimeoutError]
+    scan_id = (await controls.async_run_automation(optimize=False))["scan_id"]
+    with pytest.raises(HomeAssistantError) as err:
+        await other.async_run_automation(optimize=True, scan_id=scan_id)
+    assert err.value.translation_key == "wifi_automation_scan_required"
+    with pytest.raises(HomeAssistantError) as err:
+        await controls.async_run_automation(optimize=True, scan_id=scan_id)
+    assert err.value.translation_key == "wifi_optimization_unconfirmed"
+    with pytest.raises(HomeAssistantError) as err:
+        await controls.async_run_automation(optimize=True, scan_id=scan_id)
+    assert err.value.translation_key == "wifi_automation_scan_required"
+    assert controls.hass.async_add_executor_job.await_count == 2
+    other.hass.async_add_executor_job.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_automation_limits_scans_and_expires_ticket(monkeypatch):
+    now = 0
+    monkeypatch.setattr(wifi, "monotonic", lambda: now)
+    controls = _automation_controls(monkeypatch)
+    controls.hass.async_add_executor_job.return_value = _observed_scan()
+    scan_id = (await controls.async_run_automation(optimize=False))["scan_id"]
+    with pytest.raises(HomeAssistantError) as err:
+        await controls.async_run_automation(optimize=False)
+    assert err.value.translation_key == "wifi_automation_scan_throttled"
+    now = wifi.AUTOMATION_SCAN_VALIDITY
+    with pytest.raises(HomeAssistantError) as err:
+        await controls.async_run_automation(optimize=True, scan_id=scan_id)
+    assert err.value.translation_key == "wifi_automation_scan_required"
+    controls.hass.async_add_executor_job.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_led_write_serializes_tmp_and_never_replays(monkeypatch):
+    controls = _automation_controls(monkeypatch)
+
+    async def lost_reply(*args):
+        assert controls._runtime.lock.locked()
+        assert await controls.async_read_led() is None
+        with pytest.raises(HomeAssistantError) as exc:
+            await controls.async_write_led("node", Mock())
+        assert exc.value.translation_key == "wifi_optimization_busy"
+        raise TimeoutError
+
+    controls.hass.async_add_executor_job.side_effect = lost_reply
+    with pytest.raises(TimeoutError):
+        await controls.async_write_led("node", Mock())
+    controls.hass.async_add_executor_job.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_cancelled_scan_keeps_executor_busy(monkeypatch):
+    controls = _automation_controls(monkeypatch)
+    started = asyncio.Event()
+    finish = asyncio.Event()
+
+    async def execute(*_args):
+        started.set()
+        await finish.wait()
+        return _observed_scan()
+
+    controls.hass.async_add_executor_job.side_effect = execute
+    task = asyncio.create_task(controls.async_run_automation(optimize=False))
+    await started.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert controls.busy
+    job = controls._runtime.job
+    try:
+        with pytest.raises(HomeAssistantError) as err:
+            await controls.async_run_automation(optimize=False)
+        assert err.value.translation_key == "wifi_optimization_busy"
+    finally:
+        finish.set()
+        await job
+    assert not controls.busy
+    assert controls._optimization_ticket is None
+
+
+@pytest.mark.asyncio
+async def test_reload_keeps_pending_executor_and_scan_cooldown(monkeypatch):
+    controls = _automation_controls(monkeypatch)
+    started = asyncio.Event()
+    finish = asyncio.Event()
+
+    async def execute(*_args):
+        started.set()
+        await finish.wait()
+        return _observed_scan()
+
+    controls.hass.async_add_executor_job.side_effect = execute
+    task = asyncio.create_task(controls.async_run_automation(optimize=False))
+    await started.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    job = controls._runtime.job
+    controls._close()
+    replacement = _automation_controls(monkeypatch, hass=controls.hass)
+    other = _automation_controls(monkeypatch, hass=controls.hass, entry_id="other")
+    assert not other.busy
+    try:
+        with pytest.raises(HomeAssistantError) as err:
+            await replacement.async_run_automation(optimize=False)
+        assert err.value.translation_key == "wifi_optimization_busy"
+    finally:
+        finish.set()
+        await job
+
+    with pytest.raises(HomeAssistantError) as err:
+        await replacement.async_run_automation(optimize=False)
+    assert err.value.translation_key == "wifi_automation_scan_throttled"
+    controls.hass.async_add_executor_job.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_reload_invalidates_previous_scan_id(monkeypatch):
+    controls = _automation_controls(monkeypatch)
+    controls.hass.async_add_executor_job.return_value = _observed_scan()
+    scan_id = (await controls.async_run_automation(optimize=False))["scan_id"]
+    controls._close()
+    replacement = _automation_controls(monkeypatch, hass=controls.hass)
+    with pytest.raises(HomeAssistantError) as err:
+        await replacement.async_run_automation(optimize=True, scan_id=scan_id)
+    assert err.value.translation_key == "wifi_automation_scan_required"
+    controls.hass.async_add_executor_job.assert_awaited_once()

@@ -24,6 +24,10 @@ bash skills/ha-tplink-deco-release/scripts/validate-release.sh <VERSION>
 
 ## Upstream sync — record git ancestry (day 1)
 
+The previous fork `rjullien/ha-tplink-deco` is no longer maintained. Keep it available for rollback. Do not target it for fixes, syncs, PRs or releases. Use `rjullien/ha-deco` only.
+
+The original upstream `amosyuen/ha-tplink-deco` is also no longer maintained. Never sync from it.
+
 The owner's HA (`ForkUpstreamMonitor`) uses GitHub compare `upstream-tag...main`, which counts commits by **ancestry, not content**. If the upstream tag is not an ancestor of `main`, it keeps alerting "N commit(s) behind" even when all the code is ported. Syncs target `dkwolf1/ha-deco` through the `upstream` remote.
 
 1. Set `upstream` to `https://github.com/dkwolf1/ha-deco.git` if absent. Fetch only the tag being synced, e.g. `git fetch --no-tags upstream refs/tags/v4.2.0:refs/tags/v4.2.0`; do not fetch all tags because names can collide with historical amosyuen tags. On the sync branch, run `git merge vX.Y.Z`.

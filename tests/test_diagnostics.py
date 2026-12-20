@@ -47,8 +47,8 @@ async def test_wireless_diagnostics_omit_ssids_and_passwords():
     wireless_coordinator = SimpleNamespace(
         data={"main": True},
         ssids={"main": {"band2_4": ssid}},
-        channels={},
         raw_payload={"ssid": ssid, "password": password, "psk": password},
+        channels={},
         last_update_success=True,
         update_interval=None,
         retry_remaining_seconds=0,
