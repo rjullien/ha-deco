@@ -234,6 +234,7 @@ optional Wi-Fi controls without affecting regular polling.
 - Unlike upstream, mode/DHCP monitoring is opt-in: two reads at setup and roughly 24 per hour on a compatible main Deco when enabled, excluding retries and resumes. The resume action also refreshes Wi-Fi once, unlike v4.2.0.0. Enabled LED monitoring adds three TMP reads per cycle (about 90 per hour).
 - Fix credential checks before a config entry exists: read topology without constructing entry-bound client pollers, and log out on success or failure.
 - Send the reboot action only once, like the buttons. Refuse ambiguous Deco identifiers for reboot and LED actions.
+- Release each enrolled satellite session on unload if the node is still online at the same address and its session is not suspended.
 
 ---
 

@@ -105,6 +105,19 @@ class SatellitePerformanceCoordinator(DataUpdateCoordinator[dict[str, float]]):
         self._api = None
         self._suspended = False
 
+    async def async_shutdown(self) -> None:
+        """Release the pinned session once, never contacting an obsolete address."""
+        await super().async_shutdown()
+        api, self._api = self._api, None
+        if api is None or self._suspended:
+            return
+        mesh = self.decos.data
+        if (
+            satellite_host(mesh, self.mac, self._entry.data[CONF_HOST]) == self._host
+            and mesh.decos[self.mac].online
+        ):
+            await api.async_logout()
+
     async def _async_update_data(self):
         if self.decos.paused:
             return self.data or {}

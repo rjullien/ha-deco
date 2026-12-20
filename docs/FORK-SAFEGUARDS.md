@@ -52,6 +52,11 @@ Une réponse perdue doit remonter en erreur après un seul POST. Refuser les
 identifiants Deco ambigus avant toute écriture LED ou reboot
 (`test_reboot_service_never_replays_a_lost_reply`, `test_ambiguous_deco_identifiers_are_not_a_write_target`).
 
+**B8 — sessions satellites.** Au déchargement, déconnecter une seule fois chaque
+session satellite encore valide, avec son empreinte dédiée. Ne pas contacter une
+ancienne adresse, un satellite hors ligne ou une cible suspendue
+(`test_satellite_shutdown_releases_only_a_current_session`).
+
 ## C. Présence fiable (pas de faux « absent »)
 
 | #   | Garde-fou                                                                                                                                                                                                                                                                                                                                               | Où                                                                           | Test protecteur                                                                                             |
