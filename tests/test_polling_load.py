@@ -122,13 +122,17 @@ async def test_mesh_load(api, mock_session, monkeypatch, enabled):
     monkeypatch.setattr(
         integration, "async_setup_syslog_forwarder", AsyncMock(return_value=None)
     )
+    registered = []
     monkeypatch.setattr(
-        integration.entity_registry, "async_entries_for_config_entry", lambda *_: []
+        integration.entity_registry,
+        "async_entries_for_config_entry",
+        lambda *_: registered,
     )
     registry = MagicMock()
     registry.async_get_entity_id.return_value = None
     monkeypatch.setattr(integration.entity_registry, "async_get", lambda _: registry)
-    monkeypatch.setattr(integration.restore_state, "async_get", lambda _: MagicMock())
+    restore = MagicMock()
+    monkeypatch.setattr(integration.restore_state, "async_get", lambda _: restore)
     monkeypatch.setattr(coordinator, "monotonic", lambda: now)
     for method in (
         "async_config_entry_first_refresh",
@@ -232,6 +236,29 @@ async def test_mesh_load(api, mock_session, monkeypatch, enabled):
     assert await integration.async_unload_entry(hass, entry)
     assert counts["logout"] == 1
     api.clear_auth.assert_called_once()
+    previous_ids = {
+        mac: f"device_tracker.custom_{i}" for i, mac in enumerate(NODES + CLIENTS)
+    }
+    stored = {}
+    for mac, entity_id in previous_ids.items():
+        registered.append(
+            SimpleNamespace(
+                domain="device_tracker",
+                disabled_by=None,
+                entity_id=entity_id,
+                unique_id=mac,
+                original_name="Existing tracker",
+            )
+        )
+        device_type = (
+            const.DEVICE_TYPE_DECO if mac in NODES else const.DEVICE_TYPE_CLIENT
+        )
+        stored[entity_id] = SimpleNamespace(
+            state=SimpleNamespace(
+                state="home", attributes={const.ATTR_DEVICE_TYPE: device_type}
+            )
+        )
+    restore.async_get_stored_state.side_effect = stored.__getitem__
     if enabled:
         entry.data[POLL] = False
     counts.clear()
@@ -241,7 +268,13 @@ async def test_mesh_load(api, mock_session, monkeypatch, enabled):
     assert not {"operating_mode", "address_reservations"} & data.keys()
     if not enabled:
         assert ids == {e.unique_id for e in entities}
-    assert set(NODES + CLIENTS) <= {e.unique_id for e in entities}
+    trackers = [e for e in entities if isinstance(e, device_tracker.ScannerEntity)]
+    assert Counter(e.unique_id for e in trackers) == Counter(NODES + CLIENTS)
+    assert {
+        call.args[0] for call in restore.async_get_stored_state.call_args_list
+    } == set(previous_ids.values())
+    registry.async_remove.assert_not_called()
+    registry.async_update_entity.assert_not_called()
     assert api.async_login.await_count == 2
     assert await integration.async_unload_entry(hass, entry)
 
