@@ -16,6 +16,7 @@ from custom_components.tplink_deco.binary_sensor import TplinkDecoWirelessBinary
 from custom_components.tplink_deco.const import COORDINATOR_CLIENTS_KEY
 from custom_components.tplink_deco.const import COORDINATOR_DECOS_KEY
 from custom_components.tplink_deco.const import COORDINATOR_MOBILE_KEY
+from custom_components.tplink_deco.const import COORDINATOR_RESERVATIONS_KEY
 from custom_components.tplink_deco.const import COORDINATOR_WIRELESS_KEY
 from custom_components.tplink_deco.const import DOMAIN
 from custom_components.tplink_deco.coordinator import TpLinkDeco
@@ -122,6 +123,7 @@ async def test_channel_sensor_discovery_only_adds_a_reported_band_once():
                     COORDINATOR_DECOS_KEY: decos,
                     COORDINATOR_CLIENTS_KEY: MagicMock(has_successful_refresh=False),
                     COORDINATOR_MOBILE_KEY: MagicMock(data=None),
+                    COORDINATOR_RESERVATIONS_KEY: MagicMock(data=None),
                     COORDINATOR_WIRELESS_KEY: wireless,
                 }
             }
