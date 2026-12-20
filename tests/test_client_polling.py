@@ -189,7 +189,7 @@ async def test_recovery_resets_backoff():
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("wireless_online", "expected_node", "expected_band"),
-    [(True, "wifi", "band5"), (False, "wired", "wired")],
+    [(True, "wifi", "band5"), (None, "wifi", "band5"), (False, "wired", "wired")],
 )
 @pytest.mark.parametrize("reverse", [False, True])
 async def test_duplicate_client_sightings_choose_the_same_attachment(
@@ -199,10 +199,11 @@ async def test_duplicate_client_sightings_choose_the_same_attachment(
     initial = next(iter(coordinator.data.values()))
     wifi = {
         "mac": initial.mac,
-        "online": wireless_online,
         "connection_type": "band5",
         "ip": "192.168.0.52",
     }
+    if wireless_online is not None:
+        wifi["online"] = wireless_online
     wired = {
         "mac": initial.mac,
         "online": True,

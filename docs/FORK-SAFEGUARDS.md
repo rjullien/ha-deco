@@ -67,6 +67,10 @@ ancienne adresse, un satellite hors ligne ou une cible suspendue
 | C4  | Restauration au démarrage des trackers déconnectés (restore_state, compat HA ≥ 2026.11 `async_get_stored_state` + repli `last_states`); préserver présence/disponibilité restaurées jusqu'au premier refresh client réussi                                                                                                                              | `__init__.py` `async_create_config_data`, `device_tracker.py`                | `tests/test_restore_seeding.py`                                                                             |
 | C5  | Liste suspecte (≥10 online, nouveau total <20 %) → un retry sans re-login ; si le retry reste suspect, `UpdateFailed` sans mutation ; après 30 min, accepter avec issue jusqu'au retour normal ; première lecture sans référence acceptée ; liste vide d'un nœud avec ≥3 clients online (y compris les rattachements ambigus) → préserver leur présence | `coordinator.py` client coordinator                                          | `tests/test_coordinator.py`, notamment `test_client_coordinator_empty_nodes_retain_ambiguous_wired_clients` |
 
+**C6 — doublons Wi-Fi / Ethernet.** Un client listé sans champ `online` est
+connecté. À état égal, préférer le Wi-Fi, quel que soit l'ordre de réponse
+(`test_duplicate_client_sightings_choose_the_same_attachment`).
+
 ## D. Données et santé
 
 | #   | Garde-fou                                                                                                                                                                                                                                                                            | Où                                              | Test protecteur                                                                                                                                                                            |

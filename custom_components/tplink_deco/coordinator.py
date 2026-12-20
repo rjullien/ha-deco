@@ -424,7 +424,7 @@ def _cyclic_uplinks(uplinks: dict[str, str]) -> set[str]:
 
 
 def _client_sighting_rank(data: dict[str, Any]) -> tuple[int, int]:
-    online = data.get("online")
+    online = data.get("online", True)
     connection = data.get("connection_type")
     if isinstance(connection, str) and connection.lower().startswith("band"):
         attachment = 2
