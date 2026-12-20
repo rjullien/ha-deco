@@ -582,6 +582,11 @@ warning and stops forwarding until it's reloaded.
 
 ## 🔧 Services
 
+**Upgrading automations with multiple meshes:** `pause_polling` and `resume_polling`
+now target one mesh at a time. With multiple entries loaded, supply `config_entry_id`
+in the action data and call the action once per intended mesh. With a single loaded
+mesh, existing calls without an ID still work.
+
 - `tplink_deco.pause_polling`
 - `tplink_deco.resume_polling`
 - `tplink_deco.reboot_deco`
