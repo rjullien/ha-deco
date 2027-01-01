@@ -78,6 +78,8 @@ from .coordinator import TpLinkDecoData
 from .coordinator import TplinkDecoClientUpdateCoordinator
 from .coordinator import TplinkDecoUpdateCoordinator
 from .led_status import DecoLedCoordinator
+from .main_tls_repair import MainTlsRepairConnection
+from .main_tls_repair import async_remove_main_tls_repair
 from .mesh_health import DecoMeshHealth
 from .mobile import TplinkDecoMobileDataUpdateCoordinator
 from .operating_mode import TplinkDecoModeUpdateCoordinator
@@ -118,7 +120,7 @@ async def async_create_and_refresh_coordinators(
     deco_data: TpLinkDecoData = None,
     client_data: dict[str, TpLinkDecoClient] = None,
 ):
-    api = create_api(hass, config_data)
+    api = create_api(hass, config_data, config_entry)
     device_list_interval_seconds = config_data.get(CONF_DEVICE_LIST_INTERVAL)
     if device_list_interval_seconds is None:
         device_list_interval_seconds = (
@@ -191,17 +193,27 @@ async def async_create_and_refresh_coordinators(
     return data
 
 
-def create_api(hass: HomeAssistant, config_data: dict[str, Any]) -> TplinkDecoApi:
+def create_api(
+    hass: HomeAssistant,
+    config_data: dict[str, Any],
+    config_entry: ConfigEntry | None = None,
+) -> TplinkDecoApi:
     """Create a TplinkDecoApi from config data."""
+    pin_reporter = (
+        MainTlsRepairConnection(hass, config_entry).async_report_pin_status
+        if config_entry is not None and config_data.get(CONF_TLS_FINGERPRINT)
+        else None
+    )
     return TplinkDecoApi(
         async_get_clientsession(hass),
         config_data.get(CONF_HOST),
         config_data.get(CONF_USERNAME),
         config_data.get(CONF_PASSWORD),
         config_data.get(CONF_VERIFY_SSL),
-        config_data.get(CONF_TIMEOUT_ERROR_RETRIES),
-        config_data.get(CONF_TIMEOUT_SECONDS),
+        config_data.get(CONF_TIMEOUT_ERROR_RETRIES, DEFAULT_TIMEOUT_ERROR_RETRIES),
+        config_data.get(CONF_TIMEOUT_SECONDS, DEFAULT_TIMEOUT_SECONDS),
         tls_fingerprint=config_data.get(CONF_TLS_FINGERPRINT),
+        on_tls_pin_status=pin_reporter,
     )
 
 
@@ -427,6 +439,7 @@ async def update_listener(hass: HomeAssistant, config_entry: ConfigEntry) -> Non
 async def async_remove_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> None:
     """Delete stored state when an entry is deleted."""
     async_remove_wifi_runtime(hass, config_entry.entry_id)
+    async_remove_main_tls_repair(hass, config_entry.entry_id)
     await async_remove_syslog_store(hass, config_entry.entry_id)
 
 

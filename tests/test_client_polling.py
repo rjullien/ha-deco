@@ -187,6 +187,108 @@ async def test_recovery_resets_backoff():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("consider_home", [0, 180])
+async def test_offline_and_missing_polls_use_last_online_observation(consider_home):
+    """Prevent spurious away/home transitions without extending the grace period."""
+    coordinator = _client_coordinator()
+    coordinator._consider_home_seconds = consider_home
+    client = next(iter(coordinator.data.values()))
+    first_seen = client.last_activity
+    node = client.deco_mac
+    offline = {"mac": client.mac, "online": False, "name": "Phone"}
+    online = {**offline, "online": True}
+    polls = (
+        (60, [offline], consider_home > 0),
+        (90, [], consider_home > 0),
+        (150, [offline], consider_home > 0),
+        (180, [offline], False),
+        (210, [], False),
+        (240, [online], True),
+    )
+    for elapsed, records, expected_online in polls:
+        coordinator._async_list_clients_per_deco = AsyncMock(
+            return_value=([(node, records)], set())
+        )
+        now = first_seen + timedelta(seconds=elapsed)
+        with patch(
+            "custom_components.tplink_deco.coordinator.dt_util.utcnow", return_value=now
+        ):
+            coordinator.data = await coordinator._async_update_data_internal()
+        assert coordinator.data[client.mac] is client
+        assert client.online is expected_online
+        assert client.last_activity == (now if records == [online] else first_seen)
+
+
+@pytest.mark.asyncio
+async def test_offline_duplicate_does_not_override_failed_node_presence():
+    coordinator = _client_coordinator()
+    client = next(iter(coordinator.data.values()))
+    client.last_activity -= timedelta(hours=1)
+    node, seen = client.deco_mac, client.last_activity
+    other = "DE:CO:01:00:00:02"
+    coordinator._deco_update_coordinator.data.decos[other] = MagicMock()
+    offline = {"mac": client.mac, "online": False}
+    coordinator._async_list_clients_per_deco = AsyncMock(
+        side_effect=[
+            ([(other, [offline])], {node}),
+            ([(other, [offline]), (node, [])], set()),
+        ]
+    )
+    coordinator.data = await coordinator._async_update_data_internal()
+    assert client.online and client.deco_mac == node
+    coordinator.data = await coordinator._async_update_data_internal()
+    assert not client.online
+    assert client.last_activity == seen
+
+
+@pytest.mark.asyncio
+async def test_implicit_online_report_starts_but_offline_does_not_extend_grace():
+    coordinator = _client_coordinator()
+    coordinator._consider_home_seconds = 600
+    client = next(iter(coordinator.data.values()))
+    start = client.last_activity + timedelta(seconds=900)
+    listed = {"mac": client.mac, "connection_type": "band5"}
+    offline = {**listed, "online": False}
+    for elapsed, record, expected in (
+        (0, listed, True),
+        (300, offline, True),
+        (600, offline, False),
+    ):
+        coordinator._async_list_clients_per_deco = AsyncMock(
+            return_value=([(client.deco_mac, [record])], set())
+        )
+        with patch(
+            "custom_components.tplink_deco.coordinator.dt_util.utcnow",
+            return_value=start + timedelta(seconds=elapsed),
+        ):
+            coordinator.data = await coordinator._async_update_data_internal()
+        assert coordinator.data[client.mac].online is expected
+        assert coordinator.data[client.mac].last_activity == start
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [False, 0, None])
+async def test_offline_only_client_is_discovered_without_last_activity(status):
+    """Retain metadata and never mark an offline-only record as home."""
+    coordinator = _client_coordinator()
+    mac = "AA:BB:CC:DD:EE:02"
+    node = next(iter(coordinator._deco_update_coordinator.data.decos))
+    records = [{"mac": mac, "online": status, "name": "Phone", "ip": "192.0.2.2"}]
+    coordinator._async_list_clients_per_deco = AsyncMock(
+        side_effect=[([(node, records)], set()), ([(node, [])], set())]
+    )
+    with patch("custom_components.tplink_deco.coordinator.async_dispatcher_send"):
+        coordinator.data = await coordinator._async_update_data_internal()
+        client = coordinator.data[mac]
+        assert client.name == "Phone"
+        assert client.ip_address == "192.0.2.2"
+        assert client.online is False
+        assert client.last_activity is None
+        coordinator.data = await coordinator._async_update_data_internal()
+    assert coordinator.data[mac].online is False
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("wireless_online", "expected_node", "expected_band"),
     [(True, "wifi", "band5"), (None, "wifi", "band5"), (False, "wired", "wired")],

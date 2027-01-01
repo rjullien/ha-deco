@@ -69,7 +69,11 @@ ancienne adresse, un satellite hors ligne ou une cible suspendue
 
 **C6 — doublons Wi-Fi / Ethernet.** Un client listé sans champ `online` est
 connecté. À état égal, préférer le Wi-Fi, quel que soit l'ordre de réponse
-(`test_duplicate_client_sightings_choose_the_same_attachment`).
+(`test_duplicate_client_sightings_choose_the_same_attachment`). Cette observation
+démarre le délai `consider_home` ; une ligne explicitement hors ligne respecte
+ce délai sans le prolonger (`test_implicit_online_report_starts_but_offline_does_not_extend_grace`).
+Si la dernière borne n'a pas répondu, un doublon hors ligne sur une autre borne
+ne remplace pas l'état connu (`test_offline_duplicate_does_not_override_failed_node_presence`).
 
 ## D. Données et santé
 
