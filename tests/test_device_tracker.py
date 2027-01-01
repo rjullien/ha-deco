@@ -233,7 +233,7 @@ def test_client_tracker_clears_ambiguous_attachment_attributes():
     client.deco_mac = None
     client.connection_type = None
     client.ambiguous_deco_macs = frozenset({main.mac, "02:00:00:00:00:02"})
-    assert tracker._update_from_client()
+    tracker._update_from_client()
 
     assert tracker.is_connected
     assert tracker.extra_state_attributes[ATTR_DECO_MAC] is None

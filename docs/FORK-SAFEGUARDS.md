@@ -56,6 +56,8 @@ identifiants Deco ambigus avant toute écriture LED ou reboot
 session satellite encore valide, avec son empreinte dédiée. Ne pas contacter une
 ancienne adresse, un satellite hors ligne ou une cible suspendue
 (`test_satellite_shutdown_releases_only_a_current_session`).
+Au retour du certificat approuvé, réutiliser la session même si les mesures
+sont absentes (`test_satellite_recovery_only_retries_auth_with_a_trusted_pin`).
 
 ## C. Présence fiable (pas de faux « absent »)
 
@@ -69,7 +71,16 @@ ancienne adresse, un satellite hors ligne ou une cible suspendue
 
 **C6 — doublons Wi-Fi / Ethernet.** Un client listé sans champ `online` est
 connecté. À état égal, préférer le Wi-Fi, quel que soit l'ordre de réponse
-(`test_duplicate_client_sightings_choose_the_same_attachment`).
+(`test_duplicate_client_sightings_choose_the_same_attachment`). Cette observation
+démarre le délai `consider_home` ; une ligne explicitement hors ligne respecte
+ce délai sans le prolonger (`test_implicit_online_report_starts_but_offline_does_not_extend_grace`).
+Si la dernière borne n'a pas répondu, un doublon hors ligne sur une autre borne
+ne remplace pas l'état connu (`test_offline_duplicate_does_not_override_failed_node_presence`).
+Une déconnexion explicite retire le rattachement à la borne, sans quoi trois
+départs suivis de listes vides figeraient la présence au-delà du délai
+(`test_empty_poll_after_three_explicit_departures_expires_grace`).
+Le tracker doit publier l'expiration même sans métadonnées client
+(`test_tracker_publishes_expiry_without_client_metadata`).
 
 ## D. Données et santé
 

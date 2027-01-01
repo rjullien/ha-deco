@@ -432,7 +432,7 @@ def _client_sighting_rank(data: dict[str, Any]) -> tuple[int, int]:
         attachment = 1
     else:
         attachment = 0
-    return (2 if online is True else int(online is not False), attachment)
+    return (int(bool(online)), attachment)
 
 
 def _resolve_client_sightings(
@@ -487,13 +487,13 @@ class TpLinkDecoClient:
         *,
         ambiguous_deco_macs: frozenset[str] = frozenset(),
     ) -> None:
-        self.deco_mac = deco_mac
-        self.ambiguous_deco_macs = ambiguous_deco_macs
         self.name = normalize_name(data.get("name"))
         self.ip_address = filter_invalid_ip(data.get("ip"))
-        # client_list only returns connected clients, so a listed client is
-        # online even if the firmware omits the "online" field.
+        # Some firmware lists connected clients without an "online" field.
         self.online = bool(data.get("online", True))
+        # A grace-period presence is not an attachment for empty-node detection.
+        self.deco_mac = deco_mac if self.online else None
+        self.ambiguous_deco_macs = ambiguous_deco_macs if self.online else frozenset()
         self.connection_type = data.get("connection_type")
         self.interface = data.get("interface")
         self.client_type = data.get("client_type")
@@ -501,7 +501,8 @@ class TpLinkDecoClient:
         self.client_mesh = data.get("client_mesh")
         self.down_kilobytes_per_s = kilobits_to_kilobytes(data.get("down_speed", 0))
         self.up_kilobytes_per_s = kilobits_to_kilobytes(data.get("up_speed", 0))
-        self.last_activity = utc_point_in_time
+        if self.online:
+            self.last_activity = utc_point_in_time
         self.extra = _extra_fields(data, _CLIENT_HANDLED_FIELDS)
 
 
@@ -923,6 +924,15 @@ class TplinkDecoClientUpdateCoordinator(DataUpdateCoordinator):
             self.health.record_success(started)
         return data
 
+    def _seen_within_consider_home(
+        self, client: TpLinkDecoClient, now: datetime
+    ) -> bool:
+        return (
+            client.last_activity is not None
+            and (now - client.last_activity).total_seconds()
+            < self._consider_home_seconds
+        )
+
     async def _async_update_data_internal(self, started: float | None = None):
         """Fetch and process client data."""
         if len(self._deco_update_coordinator.data.decos) == 0:
@@ -1107,14 +1117,29 @@ class TplinkDecoClientUpdateCoordinator(DataUpdateCoordinator):
 
         for client_mac, records in sightings.items():
             client = old_clients.get(client_mac)
+            record, deco_mac, ambiguous_nodes = _resolve_client_sightings(records)
+            if (
+                client is not None
+                and not record.get("online", True)
+                and (
+                    client.deco_mac in failed_deco_macs
+                    or client.ambiguous_deco_macs & failed_deco_macs
+                )
+            ):
+                # A stale offline record elsewhere cannot disprove presence.
+                continue
             if client is None:
                 client_added = True
                 client = TpLinkDecoClient(client_mac)
                 _LOGGER.debug("_async_update_data: Found new client mac=%s", client.mac)
-            record, deco_mac, ambiguous_nodes = _resolve_client_sightings(records)
             client.update(
                 record, deco_mac, utc_point_in_time, ambiguous_deco_macs=ambiguous_nodes
             )
+            # Keep offline records for discovery, but do not count them as a sighting.
+            if not client.online:
+                client.online = self._seen_within_consider_home(
+                    client, utc_point_in_time
+                )
             clients[client_mac] = client
 
         # Copy over clients no longer online
@@ -1130,12 +1155,9 @@ class TplinkDecoClientUpdateCoordinator(DataUpdateCoordinator):
                     or client.ambiguous_deco_macs & failed_deco_macs
                 ):
                     continue
-                if client.last_activity is None:
-                    client.online = False
-                else:
-                    client.online = (
-                        utc_point_in_time - client.last_activity
-                    ).total_seconds() < self._consider_home_seconds
+                client.online = self._seen_within_consider_home(
+                    client, utc_point_in_time
+                )
 
         if client_added:
             # See TplinkDecoUpdateCoordinator: defer until data is committed.

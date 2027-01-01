@@ -219,11 +219,21 @@ optional Wi-Fi controls without affecting regular polling.
 
 ## 📝 Changelog
 
-> **Fork status:** Aligned with upstream [dkwolf1/ha-deco](https://github.com/dkwolf1/ha-deco) **v4.9.0** (commit `c2d031c`, 2026-12-16). This fork replaces [rjullien/ha-tplink-deco](https://github.com/rjullien/ha-tplink-deco).
+> **Fork status:** Aligned with upstream [dkwolf1/ha-deco](https://github.com/dkwolf1/ha-deco) **v4.9.2** (commit `e77258c`, 2026-12-31). This fork replaces [rjullien/ha-tplink-deco](https://github.com/rjullien/ha-tplink-deco).
 >
 > **Versioning:** `X.Y.Z.N` — `X.Y.Z` = upstream base, `N` = fork revision (e.g. `3.10.5.0` = upstream 3.10.5, fork rev 0).
 >
 > **HACS depuis v3.14.x :** `3.10.2.x` est numériquement inférieur à `3.14.1` — HACS ne proposera pas la mise à jour automatiquement. Utiliser **Redownload** / **Reinstall** sur le dépôt `rjullien/ha-deco`.
+
+### v4.9.2.0
+
+- Sync [v4.9.2](https://github.com/dkwolf1/ha-deco/releases/tag/v4.9.2): apply `consider_home` to explicit offline reports as well as missing clients. The delay starts at the last online observation. Offline reports never extend it, and a zero delay still means immediate departure.
+- Include [v4.9.1](https://github.com/dkwolf1/ha-deco/releases/tag/v4.9.1) repairs for changed main and satellite HTTPS certificates and the main SSH host key. Replacement requires confirmation and successful verification.
+- Merge notes: keep treating a client listed without an `online` flag as connected. Ignore offline duplicates from other nodes when the last known node fails to respond. Preserve session locks, backoff, extended intervals and opt-in network diagnostics. Skip satellite logout after a rejected login or certificate mismatch.
+- Do not let empty polls extend presence indefinitely after explicit departures. Publish the departure to Home Assistant even without client metadata. Keep the empty-node safeguard for clients last seen connected.
+- No new default polling. With satellite performance enabled, a changed certificate triggers fingerprint checks on subsequent polls before authentication resumes. Reuse the recovered pinned session even if metrics are missing.
+
+---
 
 ### v4.9.0.0
 
@@ -829,7 +839,15 @@ How many times to retry timeout errors for one request. You can increase this if
 
 ### Verify SSL Certificate
 
-Turn off this config option if your browser gives you a warning that the SSL certificate is self-signed when you visit the router host IP in your browser.
+Prefer standard HTTPS verification or a verified certificate fingerprint. If the
+main Deco certificate changes, open **Settings > System > Repairs**, even if
+setup is retrying. Verify the new fingerprint independently before confirming.
+The repair tests the pinned connection before saving it on the existing entry.
+
+For [satellite performance](https://github.com/dkwolf1/ha-deco/wiki/Configuration#satellite-performance),
+repair each changed certificate separately. A rejected login is reported separately.
+The [SSH host key repair](https://github.com/dkwolf1/ha-deco/wiki/Configuration#ssh-fingerprint-changes)
+applies only to LED controls and Wi-Fi optimization, not HTTPS.
 
 ### Client Name Prefix
 
