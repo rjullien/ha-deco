@@ -220,6 +220,31 @@ async def test_offline_and_missing_polls_use_last_online_observation(consider_ho
 
 
 @pytest.mark.asyncio
+async def test_empty_poll_after_three_explicit_departures_expires_grace():
+    coordinator = _client_coordinator()
+    first = next(iter(coordinator.data.values()))
+    node, start = first.deco_mac, first.last_activity
+    online = [{"mac": f"AA:BB:CC:DD:EE:0{i}"} for i in range(1, 4)]
+    offline = [{**record, "online": False} for record in online]
+    for elapsed, records, expected in (
+        (0, online, True),
+        (60, offline, True),
+        (120, [], True),
+        (180, [], False),
+    ):
+        coordinator._async_list_clients_per_deco = AsyncMock(
+            return_value=([(node, records)], set())
+        )
+        with patch(
+            "custom_components.tplink_deco.coordinator.dt_util.utcnow",
+            return_value=start + timedelta(seconds=elapsed),
+        ):
+            coordinator.data = await coordinator._async_update_data_internal()
+        assert len(coordinator.data) == 3
+        assert all(c.online is expected for c in coordinator.data.values())
+
+
+@pytest.mark.asyncio
 async def test_offline_duplicate_does_not_override_failed_node_presence():
     coordinator = _client_coordinator()
     client = next(iter(coordinator.data.values()))
@@ -246,6 +271,7 @@ async def test_implicit_online_report_starts_but_offline_does_not_extend_grace()
     coordinator = _client_coordinator()
     coordinator._consider_home_seconds = 600
     client = next(iter(coordinator.data.values()))
+    node = client.deco_mac
     start = client.last_activity + timedelta(seconds=900)
     listed = {"mac": client.mac, "connection_type": "band5"}
     offline = {**listed, "online": False}
@@ -255,7 +281,7 @@ async def test_implicit_online_report_starts_but_offline_does_not_extend_grace()
         (600, offline, False),
     ):
         coordinator._async_list_clients_per_deco = AsyncMock(
-            return_value=([(client.deco_mac, [record])], set())
+            return_value=([(node, [record])], set())
         )
         with patch(
             "custom_components.tplink_deco.coordinator.dt_util.utcnow",

@@ -487,12 +487,13 @@ class TpLinkDecoClient:
         *,
         ambiguous_deco_macs: frozenset[str] = frozenset(),
     ) -> None:
-        self.deco_mac = deco_mac
-        self.ambiguous_deco_macs = ambiguous_deco_macs
         self.name = normalize_name(data.get("name"))
         self.ip_address = filter_invalid_ip(data.get("ip"))
         # Some firmware lists connected clients without an "online" field.
         self.online = bool(data.get("online", True))
+        # A grace-period presence is not an attachment for empty-node detection.
+        self.deco_mac = deco_mac if self.online else None
+        self.ambiguous_deco_macs = ambiguous_deco_macs if self.online else frozenset()
         self.connection_type = data.get("connection_type")
         self.interface = data.get("interface")
         self.client_type = data.get("client_type")

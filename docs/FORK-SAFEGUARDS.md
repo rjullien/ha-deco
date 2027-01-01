@@ -74,6 +74,9 @@ démarre le délai `consider_home` ; une ligne explicitement hors ligne respecte
 ce délai sans le prolonger (`test_implicit_online_report_starts_but_offline_does_not_extend_grace`).
 Si la dernière borne n'a pas répondu, un doublon hors ligne sur une autre borne
 ne remplace pas l'état connu (`test_offline_duplicate_does_not_override_failed_node_presence`).
+Une déconnexion explicite retire le rattachement à la borne, sans quoi trois
+départs suivis de listes vides figeraient la présence au-delà du délai
+(`test_empty_poll_after_three_explicit_departures_expires_grace`).
 
 ## D. Données et santé
 
