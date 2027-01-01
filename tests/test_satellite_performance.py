@@ -152,13 +152,13 @@ async def test_satellite_shutdown_releases_only_a_current_session(monkeypatch, s
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("failure", ["changed", "credentials"])
+@pytest.mark.parametrize("failure", ["changed", "credentials", "empty_metrics"])
 async def test_satellite_recovery_only_retries_auth_with_a_trusted_pin(
     monkeypatch, failure
 ):
     error = (
         DecoTlsPinError("tls_pin_mismatch")
-        if failure == "changed"
+        if failure != "credentials"
         else LoginInvalidException("login rejected")
     )
     initial = Mock(async_get_performance=AsyncMock(side_effect=error))
@@ -181,7 +181,14 @@ async def test_satellite_recovery_only_retries_auth_with_a_trusted_pin(
     )
     with pytest.raises(UpdateFailed):
         await controller._async_update_data()
-    if failure == "changed":
+    if failure != "credentials":
+        if failure == "empty_metrics":
+            recovered.async_get_performance.side_effect = [
+                {"result": {}},
+                {"result": {"cpu_usage": 0.1}},
+            ]
+            with pytest.raises(UpdateFailed, match="valid performance"):
+                await controller._async_update_data()
         assert await controller._async_update_data() == {"cpu_usage": 10}
         hass.async_add_executor_job.assert_awaited_once_with(
             performance.read_https_fingerprint, "https://192.168.1.2"

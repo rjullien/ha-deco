@@ -56,6 +56,8 @@ identifiants Deco ambigus avant toute écriture LED ou reboot
 session satellite encore valide, avec son empreinte dédiée. Ne pas contacter une
 ancienne adresse, un satellite hors ligne ou une cible suspendue
 (`test_satellite_shutdown_releases_only_a_current_session`).
+Au retour du certificat approuvé, réutiliser la session même si les mesures
+sont absentes (`test_satellite_recovery_only_retries_auth_with_a_trusted_pin`).
 
 ## C. Présence fiable (pas de faux « absent »)
 

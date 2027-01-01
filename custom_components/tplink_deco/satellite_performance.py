@@ -220,6 +220,8 @@ class SatellitePerformanceCoordinator(DataUpdateCoordinator[dict[str, float]]):
                 observed = None
             if observed != self._pin:
                 self._raise_pin_repair(deco, host)
+            # The saved pin is back; keep the new pinned session across metric errors.
+            self.async_clear_pin_repair()
             self._api = None
         if self._api is None or host != self._host:
             self._host = host
@@ -249,7 +251,6 @@ class SatellitePerformanceCoordinator(DataUpdateCoordinator[dict[str, float]]):
             raise UpdateFailed("Satellite performance could not be read") from None
         if not (values := performance_percentages(response)):
             raise UpdateFailed("Satellite did not return valid performance metrics")
-        self.async_clear_pin_repair()
         return values
 
 
