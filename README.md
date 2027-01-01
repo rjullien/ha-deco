@@ -230,7 +230,7 @@ optional Wi-Fi controls without affecting regular polling.
 - Sync [v4.9.2](https://github.com/dkwolf1/ha-deco/releases/tag/v4.9.2): apply `consider_home` to explicit offline reports as well as missing clients. The delay starts at the last online observation. Offline reports never extend it, and a zero delay still means immediate departure.
 - Include [v4.9.1](https://github.com/dkwolf1/ha-deco/releases/tag/v4.9.1) repairs for changed main and satellite HTTPS certificates and the main SSH host key. Replacement requires confirmation and successful verification.
 - Merge notes: keep treating a client listed without an `online` flag as connected. Ignore offline duplicates from other nodes when the last known node fails to respond. Preserve session locks, backoff, extended intervals and opt-in network diagnostics. Skip satellite logout after a rejected login or certificate mismatch.
-- Do not let empty polls extend presence indefinitely after explicit departures. Keep the empty-node safeguard for clients last seen connected.
+- Do not let empty polls extend presence indefinitely after explicit departures. Publish the departure to Home Assistant even without client metadata. Keep the empty-node safeguard for clients last seen connected.
 - No new default polling. With satellite performance enabled, a changed certificate triggers fingerprint checks on subsequent polls before authentication resumes. Reuse the recovered pinned session even if metrics are missing.
 
 ---

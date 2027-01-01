@@ -79,6 +79,8 @@ ne remplace pas l'état connu (`test_offline_duplicate_does_not_override_failed_
 Une déconnexion explicite retire le rattachement à la borne, sans quoi trois
 départs suivis de listes vides figeraient la présence au-delà du délai
 (`test_empty_poll_after_three_explicit_departures_expires_grace`).
+Le tracker doit publier l'expiration même sans métadonnées client
+(`test_tracker_publishes_expiry_without_client_metadata`).
 
 ## D. Données et santé
 

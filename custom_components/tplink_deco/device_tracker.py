@@ -547,37 +547,28 @@ class TplinkDecoClientDeviceTracker(CoordinatorEntity, RestoreEntity, ScannerEnt
     @callback
     def _handle_coordinator_update(self) -> None:
         """Handle updated data from the coordinator."""
-        if self._update_from_client():
-            self.async_write_ha_state()
+        self._update_from_client()
+        # Presence can expire even when the poll supplied no metadata.
+        self.async_write_ha_state()
 
-    def _update_from_client(self) -> bool:
+    def _update_from_client(self) -> None:
         """Update data from client."""
-        changed = False
         attachment_ambiguous = bool(self._client.ambiguous_deco_macs)
         if attachment_ambiguous or self._client.connection_type is not None:
             self._attr_connection_type = self._client.connection_type
-            changed = True
         if self._client.client_type is not None:
             self._attr_client_type = self._client.client_type
-            changed = True
         if self._client.wire_type is not None:
             self._attr_wire_type = self._client.wire_type
-            changed = True
         if self._client.client_mesh is not None:
             self._attr_client_mesh = self._client.client_mesh
-            changed = True
         if attachment_ambiguous or self._client.deco_mac is not None:
             self._attr_deco_mac = self._client.deco_mac
-            changed = True
         if attachment_ambiguous or self._client.interface is not None:
             self._attr_interface = self._client.interface
-            changed = True
         if self._client.ip_address is not None:
             self._attr_ip_address = self._client.ip_address
-            changed = True
         if self._client.name is not None:
             self._attr_name = _generate_name(
                 self._client.name, self._client_prefix, self._client_postfix
             )
-            changed = True
-        return changed

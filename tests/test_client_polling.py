@@ -15,6 +15,7 @@ from custom_components.tplink_deco.coordinator import CLIENT_BACKOFF_MAX_SECONDS
 from custom_components.tplink_deco.coordinator import CoordinatorHealth
 from custom_components.tplink_deco.coordinator import TpLinkDecoClient
 from custom_components.tplink_deco.coordinator import TplinkDecoClientUpdateCoordinator
+from custom_components.tplink_deco.device_tracker import TplinkDecoClientDeviceTracker
 
 
 def _client_response_error(
@@ -217,6 +218,42 @@ async def test_offline_and_missing_polls_use_last_online_observation(consider_ho
         assert coordinator.data[client.mac] is client
         assert client.online is expected_online
         assert client.last_activity == (now if records == [online] else first_seen)
+
+
+@pytest.mark.asyncio
+async def test_tracker_publishes_expiry_without_client_metadata():
+    coordinator = _client_coordinator()
+    client = next(iter(coordinator.data.values()))
+    start, node = client.last_activity, client.deco_mac
+    tracker = TplinkDecoClientDeviceTracker(
+        coordinator._deco_update_coordinator,
+        coordinator,
+        client,
+        "",
+        "",
+        True,
+        enabled_by_default=True,
+    )
+    published = []
+    coordinator._async_list_clients_per_deco = AsyncMock(
+        side_effect=[
+            ([(node, [{"mac": client.mac, "online": False}])], set()),
+            ([(node, [])], set()),
+        ]
+    )
+    with patch.object(
+        tracker,
+        "async_write_ha_state",
+        side_effect=lambda: published.append(tracker.is_connected),
+    ):
+        for elapsed in (60, 180):
+            with patch(
+                "custom_components.tplink_deco.coordinator.dt_util.utcnow",
+                return_value=start + timedelta(seconds=elapsed),
+            ):
+                coordinator.data = await coordinator._async_update_data_internal()
+            tracker._handle_coordinator_update()
+    assert published == [True, False]
 
 
 @pytest.mark.asyncio
